@@ -1,0 +1,14 @@
+# Build output / IDE
+build/
+.gradle/
+.idea/
+*.iml
+local.properties
+
+# Release signing — NEVER commit these
+keystore.properties
+*.jks
+*.keystore
+
+# Rust library is built from ../src (see README); keep the folder, not the binary
+app/src/main/jniLibs/**/*.so
