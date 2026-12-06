@@ -205,6 +205,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addLog("Todos os rascunhos limpos.")
     }
 
+    fun getClientExamDate(client: Client): LocalDate {
+        val now = LocalDate.now()
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy")
+        val allDates = mutableListOf<LocalDate>()
+        client.disciplines.forEach { disc ->
+            disciplineSchedules.entries.forEach { (key, schedStr) ->
+                if (key.endsWith("::$disc") || key == disc) {
+                    try {
+                        val datePart = schedStr.trim().split(" ").firstOrNull() ?: ""
+                        val parsed = LocalDate.parse(datePart, fmt)
+                        allDates.add(parsed)
+                    } catch (e: Exception) {}
+                }
+            }
+        }
+        if (allDates.isEmpty()) return client.examDate
+        val sorted = allDates.distinct().sorted()
+        return sorted.firstOrNull { !it.isBefore(now) } ?: sorted.last()
+    }
+
     var logs by mutableStateOf<List<LogEntry>>(
         listOf(
             LogEntry(id = "1", timestamp = System.currentTimeMillis() - 3600000, description = "Sistema de Gestão inicializado com sucesso.")

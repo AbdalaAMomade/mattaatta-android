@@ -89,7 +89,7 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(filteredClients) { client ->
-                    ClientItemCard(client = client) {
+                    ClientItemCard(client = client, viewModel = viewModel) {
                         viewModel.navigateTo(Screen.CLIENT_DETAIL, client.id)
                     }
                 }
@@ -99,7 +99,7 @@ fun DashboardScreen(
 }
 
 @Composable
-fun ClientItemCard(client: Client, onClick: () -> Unit) {
+fun ClientItemCard(client: Client, viewModel: MainViewModel, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -124,7 +124,9 @@ fun ClientItemCard(client: Client, onClick: () -> Unit) {
             val courseStr = if (client.courses.isNotEmpty()) "Cursos: ${client.courses.joinToString(", ")} • " else ""
             Text(text = "${client.institutions.joinToString(", ")} • ${courseStr}Discs: ${client.disciplines.joinToString(", ")}", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
             Spacer(modifier = Modifier.height(2.dp))
-            Text(text = "Exame em: ${client.examDate} (${client.daysUntilExam()} dias)", fontSize = 12.sp)
+            val effectiveExamDate = viewModel.getClientExamDate(client)
+            val daysUntil = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), effectiveExamDate)
+            Text(text = "Exame em: $effectiveExamDate ($daysUntil dias)", fontSize = 12.sp)
         }
     }
 }

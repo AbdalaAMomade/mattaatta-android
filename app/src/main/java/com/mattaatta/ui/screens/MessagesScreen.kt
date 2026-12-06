@@ -341,8 +341,9 @@ fun MessagesScreen(
                 val belongsInst = client.institutions.any { chosenInsts.contains(it) }
                 val takesDisc = client.disciplines.any { chosenDisciplinesList.contains(it) }
                 val matchingSelectedOpts = chosenOptsList.filter { client.disciplines.contains(it.disc) }
+                val effectiveExamDate = viewModel.getClientExamDate(client)
                 val hasMatchingExamDate = matchingSelectedOpts.any { opt ->
-                    isDateMatchingSchedule(client.examDate, opt.schedule)
+                    isDateMatchingSchedule(effectiveExamDate, opt.schedule)
                 }
                 belongsInst && takesDisc && hasMatchingExamDate
             }

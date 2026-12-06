@@ -289,7 +289,9 @@ fun ClientsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(text = "Exame em: ${client.examDate.format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))} (${client.daysUntilExam()}d)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val effectiveExamDate = viewModel.getClientExamDate(client)
+                                    val daysUntil = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), effectiveExamDate)
+                                    Text(text = "Exame em: ${effectiveExamDate.format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))} (${daysUntil}d)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     TextButton(
                                         onClick = { clientPaymentsDialog = client },
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
