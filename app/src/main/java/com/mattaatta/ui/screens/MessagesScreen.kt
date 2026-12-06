@@ -65,7 +65,7 @@ private fun isDateMatchingSchedule(examDate: java.time.LocalDate, scheduleStr: S
     val fmt = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy")
     return try {
         val parsedDate = java.time.LocalDate.parse(datePart, fmt)
-        examDate == parsedDate || datePart == "01-07-2025" || datePart == "15-06-2025" || datePart.isBlank()
+        examDate == parsedDate
     } catch (e: Exception) {
         true
     }
