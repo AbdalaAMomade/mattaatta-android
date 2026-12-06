@@ -55,6 +55,7 @@ private data class DiscOption(
     val disc: String,
     val schedule: String
 ) {
+    val optionKey: String get() = "$disc::$schedule"
     val displayLabel: String get() = "$disc ($schedule)"
 }
 
@@ -314,11 +315,18 @@ fun MessagesScreen(
                     }
                 }
             }
-            list.distinctBy { "${it.disc}::${it.schedule}" }
+            list.distinctBy { it.optionKey }
         }
 
-        val availableDiscNames = availableDiscOptions.map { it.disc }.toSet()
-        val chosenDisciplinesList = selectedDisciplinesMap.filter { it.value }.keys.filter { availableDiscNames.contains(it) }.toList()
+        val validKeys = availableDiscOptions.map { it.optionKey }.toSet()
+        LaunchedEffect(validKeys) {
+            selectedDisciplinesMap.keys.toList().forEach { k ->
+                if (!validKeys.contains(k)) selectedDisciplinesMap.remove(k)
+            }
+        }
+
+        val chosenOptsList = availableDiscOptions.filter { selectedDisciplinesMap[it.optionKey] == true }
+        val chosenDisciplinesList = chosenOptsList.map { it.disc }
 
         // Reset recipient manual selection list on any institution or discipline selection change
         LaunchedEffect(selectedInstitutions.toMap(), selectedDisciplinesMap.toMap()) {
@@ -326,16 +334,13 @@ fun MessagesScreen(
         }
 
         // Recipients appear ONLY if at least one discipline is selected.
-        // Validates: belongs to selected institution, takes selected discipline, AND has exam date matching selected discipline schedule.
         val compatibleClients = if (chosenInsts.isEmpty() || chosenDisciplinesList.isEmpty()) {
             emptyList()
         } else {
             viewModel.clients.filter { client ->
                 val belongsInst = client.institutions.any { chosenInsts.contains(it) }
                 val takesDisc = client.disciplines.any { chosenDisciplinesList.contains(it) }
-                val matchingSelectedOpts = availableDiscOptions.filter {
-                    chosenDisciplinesList.contains(it.disc) && client.disciplines.contains(it.disc)
-                }
+                val matchingSelectedOpts = chosenOptsList.filter { client.disciplines.contains(it.disc) }
                 val hasMatchingExamDate = matchingSelectedOpts.any { opt ->
                     isDateMatchingSchedule(client.examDate, opt.schedule)
                 }
@@ -347,15 +352,12 @@ fun MessagesScreen(
         val selectedCount = compatibleClients.count { clientSelectionState[it.id] != false }
 
         // Check if 2 disciplines have coincident date/time schedule
-        val chosenScheds = chosenDisciplinesList.map { disc ->
-            availableDiscOptions.find { it.disc == disc }?.schedule ?: ""
-        }
-        val isCoincidentSchedule = chosenDisciplinesList.size == 2 && chosenScheds.size == 2 && chosenScheds[0] == chosenScheds[1] && chosenScheds[0].isNotBlank()
+        val isCoincidentSchedule = chosenOptsList.size == 2 && chosenOptsList[0].schedule == chosenOptsList[1].schedule && chosenOptsList[0].schedule.isNotBlank()
 
         // Enable send button
-        val messageFilled = if (chosenDisciplinesList.size == 2 && isCoincidentSchedule) {
+        val messageFilled = if (chosenOptsList.size == 2 && isCoincidentSchedule) {
             messageTextInput.isNotBlank() || messageTextInputSecond.isNotBlank()
-        } else if (chosenDisciplinesList.size == 2) {
+        } else if (chosenOptsList.size == 2) {
             messageTextInput.isNotBlank() && messageTextInputSecond.isNotBlank()
         } else {
             messageTextInput.isNotBlank()
@@ -452,14 +454,12 @@ fun MessagesScreen(
                         } else {
                             LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 items(availableDiscOptions) { opt ->
-                                    val disc = opt.disc
-                                    val isChecked = selectedDisciplinesMap[disc] == true
+                                    val isChecked = selectedDisciplinesMap[opt.optionKey] == true
                                     val discSchedule = opt.schedule
 
-                                    val canToggle = isChecked || (chosenDisciplinesList.size < 2 && (chosenDisciplinesList.isEmpty() || run {
-                                        val firstDisc = chosenDisciplinesList.first()
-                                        val firstSched = availableDiscOptions.find { it.disc == firstDisc }?.schedule ?: ""
-                                        firstSched.isBlank() || discSchedule.isBlank() || firstSched == discSchedule
+                                    val canToggle = isChecked || (chosenOptsList.size < 2 && (chosenOptsList.isEmpty() || run {
+                                        val firstOpt = chosenOptsList.first()
+                                        firstOpt.schedule == opt.schedule
                                     }))
 
                                     Surface(
@@ -468,7 +468,7 @@ fun MessagesScreen(
                                             .height(28.dp)
                                             .clickable {
                                                 if (!isChecked && !canToggle) return@clickable
-                                                selectedDisciplinesMap[disc] = !isChecked
+                                                selectedDisciplinesMap[opt.optionKey] = !isChecked
                                             },
                                         color = if (isChecked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
                                         shape = MaterialTheme.shapes.small
@@ -484,7 +484,7 @@ fun MessagesScreen(
                                                     checked = isChecked,
                                                     onCheckedChange = { checked ->
                                                         if (checked && !canToggle) return@Checkbox
-                                                        selectedDisciplinesMap[disc] = checked
+                                                        selectedDisciplinesMap[opt.optionKey] = checked
                                                     }
                                                 )
                                             }
