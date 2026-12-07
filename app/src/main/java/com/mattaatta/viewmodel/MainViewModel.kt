@@ -124,6 +124,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) {
             Log.e("MainViewModel", "Failed to get SIM list", e)
         }
+
+        val existingSlots = list.map { it.slotIndex }.toSet()
+        if (!existingSlots.contains(0)) {
+            list.add(0, SimInfo(subscriptionId = 0, displayName = "SIM 1", carrierName = "Slot 1", slotIndex = 0))
+        }
+        if (!existingSlots.contains(1)) {
+            list.add(SimInfo(subscriptionId = 1, displayName = "SIM 2", carrierName = "Slot 2", slotIndex = 1))
+        }
+
         if (list.isEmpty()) {
             list.add(SimInfo(-1, "SIM Padrão do Sistema", "", 0))
         } else if (selectedSimSubscriptionId == -1 && list.isNotEmpty()) {
@@ -808,45 +817,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        val msgId = UUID.randomUUID().toString()
         val msg = Message(
-            id = UUID.randomUUID().toString(),
+            id = msgId,
             clientId = clientId,
             text = text,
             sentByOperator = true,
             timestamp = System.currentTimeMillis(),
             route = route,
-            delivered = true
+            delivered = false
         )
         messages = listOf(msg) + messages
         viewModelScope.launch(Dispatchers.IO) {
             messageDao.insertMessage(MessageEntity.fromDomain(msg))
         }
 
-        if (route == Route.SIM || route == Route.APP_DIRETO || route == Route.DIRECT_ENCRYPTED) {
+        if (route == Route.SIM || route == Route.APP_DIRETO || route == Route.DIRECT_ENCRYPTED || route == Route.TWILIO) {
             val client = clients.find { it.id == clientId }
             val phoneNum = client?.phones?.firstOrNull()?.number
             if (!phoneNum.isNullOrBlank()) {
-                sendSmsReal(phoneNum, text)
+                val success = sendSmsReal(phoneNum, text)
+                if (success) {
+                    val deliveredMsg = msg.copy(delivered = true)
+                    messages = messages.map { if (it.id == msgId) deliveredMsg else it }
+                    viewModelScope.launch(Dispatchers.IO) {
+                        messageDao.insertMessage(MessageEntity.fromDomain(deliveredMsg))
+                    }
+                }
             } else {
                 addLog("⚠️ Tentativa de envio via $route falhou: cliente sem número válido.")
+            }
+        } else {
+            val deliveredMsg = msg.copy(delivered = true)
+            messages = messages.map { if (it.id == msgId) deliveredMsg else it }
+            viewModelScope.launch(Dispatchers.IO) {
+                messageDao.insertMessage(MessageEntity.fromDomain(deliveredMsg))
             }
         }
     }
 
-    private fun sendSmsReal(phoneNumber: String, text: String) {
+    private fun sendSmsReal(phoneNumber: String, text: String): Boolean {
         try {
             val context = getApplication<Application>()
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-                addLog("❌ Erro ao enviar SMS para $phoneNumber: Permissão SEND_SMS não concedida.")
-                return
+                addLog("❌ Erro ao enviar SMS para $phoneNumber: Permissão SEND_SMS não concedida nas Definições do Android.")
+                return false
             }
 
+            val subId = selectedSimSubscriptionId
             val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(SmsManager::class.java)
+                if (subId != -1 && subId != 0 && subId != 1) {
+                    context.getSystemService(SmsManager::class.java)?.createForSubscriptionId(subId)
+                } else {
+                    context.getSystemService(SmsManager::class.java)
+                }
             } else {
-                @Suppress("DEPRECATION")
-                SmsManager.getDefault()
+                if (subId != -1 && subId != 0 && subId != 1) {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getSmsManagerForSubscriptionId(subId)
+                } else {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                }
             }
+
             if (smsManager != null) {
                 val parts = smsManager.divideMessage(text)
                 if (parts.size > 1) {
@@ -854,14 +888,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     smsManager.sendTextMessage(phoneNumber, null, text, null, null)
                 }
-                Log.i("MainViewModel", "SMS sent successfully to $phoneNumber (${parts.size} part(s))")
-                addLog("✅ SMS enviado com sucesso via SIM para $phoneNumber")
+                Log.i("MainViewModel", "SMS sent successfully to $phoneNumber using SIM ID $subId (${parts.size} part(s))")
+                addLog("✅ SMS enviado com sucesso via SIM (ID: $subId) para $phoneNumber")
+                return true
             } else {
                 addLog("⚠️ SmsManager nulo ao tentar enviar SMS para $phoneNumber")
+                return false
             }
         } catch (e: Exception) {
             Log.e("MainViewModel", "Failed to send SMS via SIM", e)
-            addLog("❌ Erro ao enviar SMS para $phoneNumber: ${e.localizedMessage}")
+            addLog("❌ Falha ao enviar SMS para $phoneNumber: ${e.localizedMessage}")
+            return false
         }
     }
 
