@@ -88,7 +88,7 @@ data class Client(
 }
 
 enum class Route {
-    TWILIO, VONAGE, MESSAGE_BIRD, APP_DIRETO, DIRECT_ENCRYPTED
+    TWILIO, VONAGE, MESSAGE_BIRD, APP_DIRETO, DIRECT_ENCRYPTED, SIM
 }
 
 data class Message(

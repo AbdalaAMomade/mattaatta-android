@@ -679,7 +679,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addClientPayment(clientId: Int, amount: Double, comment: String = "", sendSms: Boolean = false, route: Route = Route.APP_DIRETO) {
+    fun addClientPayment(clientId: Int, amount: Double, comment: String = "", sendSms: Boolean = false, routes: List<Route> = listOf(Route.SIM)) {
         val client = clients.find { it.id == clientId } ?: return
         val installment = PaymentInstallment(
             id = System.currentTimeMillis().toString(),
@@ -708,8 +708,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val phone = phoneList.first().number
                 val smsContent = "Comprovativo de Pagamento - ${client.name}:\nValor Prestação: ${formatCurrency(amount)}$commentNote\nData/Hora: $dateStr\nTotal Contratado: ${formatCurrency(client.amountDue)}\nTotal Pago: ${formatCurrency(updatedClient.totalPaid)}\nValor Por Pagar: ${formatCurrency(updatedClient.outstanding())}"
-                sendMessage(clientId, smsContent, route)
-                addLog("Comprovativo automático enviado via SMS para $phone (${client.name}) [Rota: $route]")
+                routes.forEach { route ->
+                    sendMessage(clientId, smsContent, route)
+                    addLog("Comprovativo automático enviado via SMS para $phone (${client.name}) [Rota: $route]")
+                }
             }
         }
     }
@@ -767,11 +769,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             messageDao.insertMessage(MessageEntity.fromDomain(msg))
         }
 
-        if (route == Route.APP_DIRETO || route == Route.DIRECT_ENCRYPTED) {
+        if (route == Route.SIM || route == Route.APP_DIRETO || route == Route.DIRECT_ENCRYPTED) {
             val client = clients.find { it.id == clientId }
             val phoneNum = client?.phones?.firstOrNull()?.number
             if (!phoneNum.isNullOrBlank()) {
                 sendSmsReal(phoneNum, text)
+            } else {
+                addLog("⚠️ Tentativa de envio via $route falhou: cliente sem número válido.")
             }
         }
     }
@@ -793,10 +797,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     smsManager.sendTextMessage(phoneNumber, null, text, null, null)
                 }
                 Log.i("MainViewModel", "SMS sent successfully to $phoneNumber (${parts.size} part(s))")
+                addLog("✅ SMS enviado com sucesso via SIM para $phoneNumber")
+            } else {
+                addLog("⚠️ SmsManager nulo ao tentar enviar SMS para $phoneNumber")
             }
         } catch (e: Exception) {
             Log.e("MainViewModel", "Failed to send SMS via SIM", e)
-            addLog("⚠️ Erro ao enviar SMS para $phoneNumber: ${e.localizedMessage}")
+            addLog("❌ Erro ao enviar SMS para $phoneNumber: ${e.localizedMessage}")
         }
     }
 

@@ -635,9 +635,20 @@ fun ClientsScreen(
         var paymentAmountFormatted by remember { mutableStateOf("") }
         var paymentCommentInput by remember { mutableStateOf("") }
         var sendSmsReceipt by remember { mutableStateOf(false) } // Default false!
-        var selectedRouteOption by remember { mutableStateOf(0) } // 0 = SIM (default)
+        var routeSimChecked by remember { mutableStateOf(true) } // Default true
+        var routeAppDiretoChecked by remember { mutableStateOf(false) }
+        var routeEncryptedChecked by remember { mutableStateOf(false) }
+        var routeGatewayChecked by remember { mutableStateOf(false) }
         var showNoPhoneError by remember { mutableStateOf(false) }
         var isHistoryExpanded by remember { mutableStateOf(false) } // Expandable history!
+
+        val anyRouteChecked = routeSimChecked || routeAppDiretoChecked || routeEncryptedChecked || routeGatewayChecked
+        LaunchedEffect(anyRouteChecked) {
+            if (sendSmsReceipt && !anyRouteChecked) {
+                sendSmsReceipt = false
+                routeSimChecked = true
+            }
+        }
 
         if (showNoPhoneError) {
             LaunchedEffect(showNoPhoneError) {
@@ -1005,29 +1016,39 @@ fun ClientsScreen(
                                 .padding(start = 24.dp, top = 2.dp, bottom = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("Rota de Envio do Comprovativo:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            val routeLabels = listOf(
-                                "SIM (não criptografada)",
-                                "App Direto",
-                                "Criptografada",
-                                "Gateway"
-                            )
-                            routeLabels.forEachIndexed { index, label ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(26.dp)
-                                        .clickable { selectedRouteOption = index },
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = selectedRouteOption == index,
-                                        onClick = { selectedRouteOption = index },
-                                        modifier = Modifier.scale(0.8f)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(label, fontSize = 11.sp)
-                                }
+                            Text("Rotas de Envio do Comprovativo (Múltipla escolha):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeSimChecked = !routeSimChecked },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = routeSimChecked, onCheckedChange = { routeSimChecked = it }, modifier = Modifier.scale(0.7f))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text("SIM (não criptografada)", fontSize = 11.sp)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeAppDiretoChecked = !routeAppDiretoChecked },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = routeAppDiretoChecked, onCheckedChange = { routeAppDiretoChecked = it }, modifier = Modifier.scale(0.7f))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text("App Direto", fontSize = 11.sp)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeEncryptedChecked = !routeEncryptedChecked },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = routeEncryptedChecked, onCheckedChange = { routeEncryptedChecked = it }, modifier = Modifier.scale(0.7f))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text("Criptografada", fontSize = 11.sp)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeGatewayChecked = !routeGatewayChecked },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = routeGatewayChecked, onCheckedChange = { routeGatewayChecked = it }, modifier = Modifier.scale(0.7f))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text("Gateway", fontSize = 11.sp)
                             }
                         }
                     }
@@ -1055,13 +1076,13 @@ fun ClientsScreen(
                 Button(
                     onClick = {
                         if (parsedAmount > 0.0) {
-                            val resolvedRoute = when (selectedRouteOption) {
-                                0, 1 -> Route.APP_DIRETO
-                                2 -> Route.DIRECT_ENCRYPTED
-                                3 -> Route.TWILIO
-                                else -> Route.APP_DIRETO
-                            }
-                            viewModel.addClientPayment(currentClient.id, parsedAmount, paymentCommentInput, sendSmsReceipt, resolvedRoute)
+                            val selectedRoutes = mutableListOf<Route>()
+                            if (routeSimChecked) selectedRoutes.add(Route.SIM)
+                            if (routeAppDiretoChecked) selectedRoutes.add(Route.APP_DIRETO)
+                            if (routeEncryptedChecked) selectedRoutes.add(Route.DIRECT_ENCRYPTED)
+                            if (routeGatewayChecked) selectedRoutes.add(Route.TWILIO)
+
+                            viewModel.addClientPayment(currentClient.id, parsedAmount, paymentCommentInput, sendSmsReceipt, selectedRoutes)
                             paymentAmountFormatted = ""
                             paymentCommentInput = ""
                         }
