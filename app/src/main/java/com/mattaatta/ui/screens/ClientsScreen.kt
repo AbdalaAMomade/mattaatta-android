@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -633,7 +634,15 @@ fun ClientsScreen(
         var paymentAmountFormatted by remember { mutableStateOf("") }
         var paymentCommentInput by remember { mutableStateOf("") }
         var sendSmsReceipt by remember { mutableStateOf(false) } // Default false!
+        var showNoPhoneError by remember { mutableStateOf(false) }
         var isHistoryExpanded by remember { mutableStateOf(false) } // Expandable history!
+
+        if (showNoPhoneError) {
+            LaunchedEffect(showNoPhoneError) {
+                delay(3000L)
+                showNoPhoneError = false
+            }
+        }
 
         // Long-click action states inside payments dialog
         var longClickedPaymentId by remember { mutableStateOf<String?>(null) }
@@ -650,7 +659,31 @@ fun ClientsScreen(
 
         AlertDialog(
             onDismissRequest = { clientPaymentsDialog = null },
-            title = { Text("Gerir Pagamentos - ${currentClient.name}", maxLines = 1, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Gerir Pagamentos - ",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = currentClient.name,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        textDecoration = TextDecoration.Underline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clickable { clientToEdit = currentClient }
+                            .padding(vertical = 2.dp)
+                    )
+                }
+            },
             text = {
                 Column(
                     modifier = Modifier
@@ -935,9 +968,49 @@ fun ClientsScreen(
                         )
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = sendSmsReceipt, onCheckedChange = { sendSmsReceipt = it })
+                    val hasPhone = currentClient.phones.isNotEmpty() && currentClient.phones.any { it.number.isNotBlank() }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (!sendSmsReceipt && !hasPhone) {
+                                    showNoPhoneError = true
+                                } else {
+                                    sendSmsReceipt = !sendSmsReceipt
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = sendSmsReceipt,
+                            onCheckedChange = { checked ->
+                                if (checked && !hasPhone) {
+                                    showNoPhoneError = true
+                                    sendSmsReceipt = false
+                                } else {
+                                    sendSmsReceipt = checked
+                                }
+                            }
+                        )
                         Text("Enviar comprovativo automático por SMS", fontSize = 11.sp)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(20.dp)
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (showNoPhoneError) {
+                            Text(
+                                text = "Cliente sem número associado",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             },

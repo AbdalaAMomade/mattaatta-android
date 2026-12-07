@@ -1,6 +1,7 @@
 package com.mattaatta.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.os.Build
 import android.telephony.SmsManager
 import android.util.Log
@@ -9,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.mattaatta.model.Client
 import com.mattaatta.model.LogEntry
 import com.mattaatta.model.Message
@@ -28,6 +31,7 @@ import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 enum class Screen {
     CLIENTS,
@@ -42,6 +46,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getDatabase(application)
     private val clientDao = db.clientDao()
     private val messageDao = db.messageDao()
+    private val prefs = application.getSharedPreferences("mattaatta_prefs", Context.MODE_PRIVATE)
+    private val gson = Gson()
+
+    private fun saveDraftsToPrefs() {
+        try {
+            val json = gson.toJson(messageDrafts)
+            prefs.edit().putString("saved_drafts", json).apply()
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to save drafts to prefs", e)
+        }
+    }
+
+    private fun loadDraftsFromPrefs(): List<MessageDraft> {
+        val json = prefs.getString("saved_drafts", null) ?: return emptyList()
+        val type = object : TypeToken<List<MessageDraft>>() {}.type
+        return try { gson.fromJson(json, type) ?: emptyList() } catch (e: Exception) { emptyList() }
+    }
+
+    private fun saveScheduledToPrefs() {
+        try {
+            val json = gson.toJson(scheduledMessages)
+            prefs.edit().putString("saved_scheduled", json).apply()
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to save scheduled to prefs", e)
+        }
+    }
+
+    private fun loadScheduledFromPrefs(): List<ScheduledMessage> {
+        val json = prefs.getString("saved_scheduled", null) ?: return emptyList()
+        val type = object : TypeToken<List<ScheduledMessage>>() {}.type
+        return try { gson.fromJson(json, type) ?: emptyList() } catch (e: Exception) { emptyList() }
+    }
 
     var isLocked by mutableStateOf(true)
         private set
@@ -174,7 +210,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val newDraft = MessageDraft(
-            id = System.currentTimeMillis().toString(),
+            id = UUID.randomUUID().toString(),
             institutions = insts,
             disciplines = discs,
             clientSelection = clientsSel,
@@ -193,15 +229,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             messageDrafts = listOf(newDraft) + messageDrafts
             addLog("Novo rascunho de mensagem guardado.")
         }
+        saveDraftsToPrefs()
     }
 
     fun removeMessageDraft(draftId: String) {
         messageDrafts = messageDrafts.filter { it.id != draftId }
+        saveDraftsToPrefs()
         addLog("Rascunho eliminado.")
     }
 
     fun clearAllMessageDrafts() {
         messageDrafts = emptyList()
+        saveDraftsToPrefs()
         addLog("Todos os rascunhos limpos.")
     }
 
@@ -432,7 +471,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadData() {
         viewModelScope.launch(Dispatchers.IO) {
             val dbClients = clientDao.getAllClients().map { it.toDomain() }
-            val dbMessages = messageDao.getAllMessages().map { it.toDomain() }
+            val dbMessages = messageDao.getAllMessages().map { it.toDomain() }.sortedByDescending { it.timestamp }
+            val savedDrafts = loadDraftsFromPrefs()
+            val savedScheduled = loadScheduledFromPrefs()
 
             if (dbClients.size < 10) {
                 val defaultClients = getSeedClients()
@@ -448,6 +489,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             withContext(Dispatchers.Main) {
                 messages = dbMessages
+                messageDrafts = savedDrafts
+                scheduledMessages = savedScheduled
             }
         }
     }
@@ -658,11 +701,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val logMsg = "Prestação de ${formatCurrency(amount)} registada para ${client.name} em $dateStr$commentNote. (Total Pago: ${formatCurrency(updatedClient.totalPaid)}, Por Pagar: ${formatCurrency(updatedClient.outstanding())})"
         addLog(logMsg)
 
-        if (sendSms && client.phones.isNotEmpty()) {
-            val phone = client.phones.first().number
-            val smsContent = "Comprovativo de Pagamento - ${client.name}:\nValor Prestação: ${formatCurrency(amount)}$commentNote\nData/Hora: $dateStr\nTotal Contratado: ${formatCurrency(client.amountDue)}\nTotal Pago: ${formatCurrency(updatedClient.totalPaid)}\nValor Por Pagar: ${formatCurrency(updatedClient.outstanding())}"
-            sendMessage(clientId, smsContent, Route.APP_DIRETO)
-            addLog("Comprovativo automático enviado via SMS para $phone (${client.name})")
+        if (sendSms) {
+            if (client.phones.isEmpty() || client.phones.first().number.isBlank()) {
+                addLog("⚠️ Não foi possível enviar comprovativo por SMS para ${client.name}: cliente sem número de telemóvel registado.")
+            } else {
+                val phone = client.phones.first().number
+                val route = if (client.anyEncrypted()) Route.DIRECT_ENCRYPTED else if (twilioConfigured) Route.TWILIO else Route.APP_DIRETO
+                val smsContent = "Comprovativo de Pagamento - ${client.name}:\nValor Prestação: ${formatCurrency(amount)}$commentNote\nData/Hora: $dateStr\nTotal Contratado: ${formatCurrency(client.amountDue)}\nTotal Pago: ${formatCurrency(updatedClient.totalPaid)}\nValor Por Pagar: ${formatCurrency(updatedClient.outstanding())}"
+                sendMessage(clientId, smsContent, route)
+                addLog("Comprovativo automático enviado via SMS para $phone (${client.name})")
+            }
         }
     }
 
@@ -694,8 +742,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendMessage(clientId: Int, text: String, route: Route) {
+        val isReceipt = text.startsWith("Comprovativo de Pagamento")
+        if (isReceipt) {
+            val existingReceipts = messages.filter { it.clientId == clientId && it.text.startsWith("Comprovativo de Pagamento") }
+            existingReceipts.forEach { oldMsg ->
+                messages = messages.filter { it.id != oldMsg.id }
+                viewModelScope.launch(Dispatchers.IO) {
+                    messageDao.deleteMessage(oldMsg.id)
+                }
+            }
+        }
+
         val msg = Message(
-            id = System.currentTimeMillis().toString(),
+            id = UUID.randomUUID().toString(),
             clientId = clientId,
             text = text,
             sentByOperator = true,
@@ -704,7 +763,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             delivered = true
         )
         messages = listOf(msg) + messages
-        messages = messages + msg
         viewModelScope.launch(Dispatchers.IO) {
             messageDao.insertMessage(MessageEntity.fromDomain(msg))
         }
@@ -727,10 +785,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 @Suppress("DEPRECATION")
                 SmsManager.getDefault()
             }
-            smsManager?.sendTextMessage(phoneNumber, null, text, null, null)
-            Log.i("MainViewModel", "SMS sent successfully to $phoneNumber")
+            if (smsManager != null) {
+                val parts = smsManager.divideMessage(text)
+                if (parts.size > 1) {
+                    smsManager.sendMultipartTextMessage(phoneNumber, null, parts, null, null)
+                } else {
+                    smsManager.sendTextMessage(phoneNumber, null, text, null, null)
+                }
+                Log.i("MainViewModel", "SMS sent successfully to $phoneNumber (${parts.size} part(s))")
+            }
         } catch (e: Exception) {
             Log.e("MainViewModel", "Failed to send SMS via SIM", e)
+            addLog("⚠️ Erro ao enviar SMS para $phoneNumber: ${e.localizedMessage}")
         }
     }
 
@@ -754,7 +820,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (isFuture) {
             val sched = ScheduledMessage(
-                id = System.currentTimeMillis().toString(),
+                id = UUID.randomUUID().toString(),
                 clientIds = clientIds,
                 text = text,
                 scheduledTimestamp = scheduledTimestamp,
@@ -763,6 +829,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 status = "PENDING_SCHEDULE"
             )
             scheduledMessages = scheduledMessages + sched
+            saveScheduledToPrefs()
         } else {
             for (cid in clientIds) {
                 val client = clients.find { it.id == cid }
@@ -782,10 +849,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sendMessage(cid, sched.text, route)
         }
         scheduledMessages = scheduledMessages.filter { it.id != scheduledId }
+        saveScheduledToPrefs()
     }
 
     fun deleteScheduledMessage(scheduledId: String) {
         scheduledMessages = scheduledMessages.filter { it.id != scheduledId }
+        saveScheduledToPrefs()
     }
 
     fun updateMediaUris(uris: List<String>) {

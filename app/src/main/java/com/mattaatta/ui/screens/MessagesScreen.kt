@@ -43,6 +43,7 @@ import com.mattaatta.model.Client
 import com.mattaatta.model.Phone
 import com.mattaatta.model.Route
 import com.mattaatta.model.Message
+import com.mattaatta.model.MessageDraft
 import com.mattaatta.model.ScheduledMessage
 import com.mattaatta.viewmodel.MainViewModel
 import java.text.SimpleDateFormat
@@ -67,7 +68,7 @@ private fun isDateMatchingSchedule(examDate: java.time.LocalDate, scheduleStr: S
         val parsedDate = java.time.LocalDate.parse(datePart, fmt)
         examDate == parsedDate
     } catch (e: Exception) {
-        true
+        false
     }
 }
 
@@ -98,11 +99,19 @@ fun MessagesScreen(
     val clientSelectionState = remember { mutableStateMapOf<Int, Boolean>() }
 
     var messageToDelete by remember { mutableStateOf<Message?>(null) }
+    var draftToDelete by remember { mutableStateOf<MessageDraft?>(null) }
+    var longClickedDraftId by remember { mutableStateOf<String?>(null) }
+    var longClickedMessageId by remember { mutableStateOf<String?>(null) }
+    var viewDraftDialog by remember { mutableStateOf<MessageDraft?>(null) }
+    var viewMessageDialog by remember { mutableStateOf<Message?>(null) }
     var scheduledToDelete by remember { mutableStateOf<ScheduledMessage?>(null) }
     var reviewScheduled by remember { mutableStateOf<ScheduledMessage?>(null) }
 
     var showSendConfirmation by remember { mutableStateOf(false) }
     var showForcedSendConfirmation by remember { mutableStateOf(false) }
+
+    var pendingTargetClientIds by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var pendingDisciplinesText by remember { mutableStateOf("") }
 
     val sdf = SimpleDateFormat("dd-MM-yyyy HH:mm", Locale.getDefault())
 
@@ -201,7 +210,14 @@ fun MessagesScreen(
                                 ) {
                                     items(viewModel.messageDrafts) { draft ->
                                         Card(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .combinedClickable(
+                                                    onClick = { viewDraftDialog = draft },
+                                                    onLongClick = {
+                                                        longClickedDraftId = if (longClickedDraftId == draft.id) null else draft.id
+                                                    }
+                                                ),
                                             elevation = CardDefaults.cardElevation(2.dp)
                                         ) {
                                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -211,8 +227,10 @@ fun MessagesScreen(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text("Rascunho de Mensagem", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                                                    IconButton(onClick = { viewModel.removeMessageDraft(draft.id) }, modifier = Modifier.size(24.dp)) {
-                                                        Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                                    if (longClickedDraftId == draft.id) {
+                                                        IconButton(onClick = { draftToDelete = draft }, modifier = Modifier.size(24.dp)) {
+                                                            Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                                        }
                                                     }
                                                 }
                                                 val instsStr = draft.institutions.filter { it.value }.keys.joinToString(", ")
@@ -266,7 +284,14 @@ fun MessagesScreen(
                                     val clientDiscipline = client?.disciplines?.joinToString(", ") ?: "Geral"
 
                                     Card(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .combinedClickable(
+                                                onClick = { viewMessageDialog = msg },
+                                                onLongClick = {
+                                                    longClickedMessageId = if (longClickedMessageId == msg.id) null else msg.id
+                                                }
+                                            ),
                                         elevation = CardDefaults.cardElevation(2.dp)
                                     ) {
                                         Row(
@@ -282,7 +307,7 @@ fun MessagesScreen(
                                                 Text(text = msg.text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                 Text(text = "Rota: ${msg.route} • ${if (msg.delivered) "Entregue" else "Pendente/Sem Relatório"}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
-                                            if (viewModel.isOperatorMode) {
+                                            if (viewModel.isOperatorMode && longClickedMessageId == msg.id) {
                                                 IconButton(onClick = { messageToDelete = msg }) {
                                                     Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error)
                                                 }
@@ -333,19 +358,33 @@ fun MessagesScreen(
             clientSelectionState.clear()
         }
 
-        // Recipients appear ONLY if at least one discipline is selected.
-        val compatibleClients = if (chosenInsts.isEmpty() || chosenDisciplinesList.isEmpty()) {
+        // Recipients appear if they belong to any selected institution and take any selected discipline option
+        val compatibleClients = if (chosenInsts.isEmpty() || chosenOptsList.isEmpty()) {
             emptyList()
         } else {
             viewModel.clients.filter { client ->
-                val belongsInst = client.institutions.any { chosenInsts.contains(it) }
-                val takesDisc = client.disciplines.any { chosenDisciplinesList.contains(it) }
-                val matchingSelectedOpts = chosenOptsList.filter { client.disciplines.contains(it.disc) }
-                val effectiveExamDate = viewModel.getClientExamDate(client)
-                val hasMatchingExamDate = matchingSelectedOpts.any { opt ->
-                    isDateMatchingSchedule(effectiveExamDate, opt.schedule)
+                val belongsToSelectedInst = client.institutions.any { inst -> chosenInsts.contains(inst) }
+                if (!belongsToSelectedInst) return@filter false
+
+                chosenOptsList.any { opt ->
+                    val takesDisc = client.disciplines.contains(opt.disc)
+                    if (!takesDisc) return@filter false
+
+                    val clientInsts = client.institutions.filter { chosenInsts.contains(it) }
+                    val hasScheduleMatch = clientInsts.any { inst ->
+                        if (client.courses.isNotEmpty()) {
+                            client.courses.any { course ->
+                                val sched = viewModel.getSchedule(inst, course, opt.disc)
+                                sched == opt.schedule || isDateMatchingSchedule(client.examDate, opt.schedule)
+                            }
+                        } else {
+                            val sched = viewModel.getSchedule(inst, "", opt.disc)
+                            sched == opt.schedule || isDateMatchingSchedule(client.examDate, opt.schedule)
+                        }
+                    } || isDateMatchingSchedule(client.examDate, opt.schedule) || opt.schedule.isBlank()
+
+                    hasScheduleMatch
                 }
-                belongsInst && takesDisc && hasMatchingExamDate
             }
         }
 
@@ -713,8 +752,9 @@ fun MessagesScreen(
                     Button(
                         onClick = {
                             if (canSend) {
-                                val chosenInstsList = viewModel.configuredInstitutions.filter { selectedInstitutions[it] == true }
                                 val targetClients = compatibleClients.filter { clientSelectionState[it.id] != false }
+                                pendingTargetClientIds = targetClients.map { it.id }
+                                pendingDisciplinesText = chosenOptsList.map { it.disc }.distinct().joinToString(", ")
                                 val clientWithoutPhone = targetClients.find { it.phones.isEmpty() }
 
                                 if (clientWithoutPhone != null) {
@@ -861,10 +901,12 @@ fun MessagesScreen(
             confirmButton = {
                 Button(onClick = {
                     val chosenInsts = viewModel.configuredInstitutions.filter { selectedInstitutions[it] == true }
-                    val targetIds = viewModel.clients.filter { c ->
-                        (chosenInsts.isEmpty() || c.institutions.any { inst -> chosenInsts.contains(inst) }) &&
-                        (clientSelectionState[c.id] != false)
-                    }.map { it.id }
+                    val targetIds = if (pendingTargetClientIds.isNotEmpty()) pendingTargetClientIds else {
+                        viewModel.clients.filter { c ->
+                            (chosenInsts.isEmpty() || c.institutions.any { inst -> chosenInsts.contains(inst) }) &&
+                            (clientSelectionState[c.id] != false)
+                        }.map { it.id }
+                    }
 
                     var timestamp = System.currentTimeMillis()
                     try {
@@ -874,9 +916,10 @@ fun MessagesScreen(
                         timestamp = System.currentTimeMillis()
                     }
 
-                    viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, selectedDisciplinesMap.filter { it.value }.keys.joinToString(", "), false)
+                    val discStr = if (pendingDisciplinesText.isNotBlank()) pendingDisciplinesText else selectedDisciplinesMap.filter { it.value }.keys.joinToString(", ")
+                    viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false)
                     if (messageTextInputSecond.isNotBlank()) {
-                        viewModel.createScheduledMessage(targetIds, messageTextInputSecond, timestamp + (delayMinutesInput.toLongOrNull() ?: 10L) * 60000L, chosenInsts, selectedDisciplinesMap.filter { it.value }.keys.joinToString(", "), false)
+                        viewModel.createScheduledMessage(targetIds, messageTextInputSecond, timestamp + (delayMinutesInput.toLongOrNull() ?: 10L) * 60000L, chosenInsts, discStr, false)
                     }
 
                     showSendConfirmation = false
@@ -890,6 +933,134 @@ fun MessagesScreen(
             dismissButton = {
                 TextButton(onClick = { showSendConfirmation = false }) {
                     Text("Cancelar", maxLines = 1)
+                }
+            }
+        )
+    }
+
+    // View Draft Dialog
+    viewDraftDialog?.let { draft ->
+        AlertDialog(
+            onDismissRequest = { viewDraftDialog = null },
+            title = { Text("Detalhes do Rascunho", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val instsStr = draft.institutions.filter { it.value }.keys.joinToString(", ")
+                    val discsStr = draft.disciplines.filter { it.value }.keys.joinToString(", ")
+                    if (instsStr.isNotBlank()) Text("Instituições: $instsStr", fontSize = 12.sp)
+                    if (discsStr.isNotBlank()) Text("Disciplinas: $discsStr", fontSize = 12.sp)
+                    Text("Data/Hora: ${draft.dateTime}", fontSize = 12.sp)
+                    if (draft.messageText.isNotBlank()) {
+                        Text("Texto Principal:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(draft.messageText, fontSize = 12.sp)
+                    }
+                    if (draft.messageTextSecond.isNotBlank()) {
+                        Text("Texto Secundário:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(draft.messageTextSecond, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    selectedInstitutions.clear()
+                    selectedInstitutions.putAll(draft.institutions)
+                    selectedDisciplinesMap.clear()
+                    selectedDisciplinesMap.putAll(draft.disciplines)
+                    clientSelectionState.clear()
+                    clientSelectionState.putAll(draft.clientSelection)
+                    messageTextInput = draft.messageText
+                    messageTextInputSecond = draft.messageTextSecond
+                    dateTimeInput = draft.dateTime
+                    viewDraftDialog = null
+                    showCreateWizard = true
+                }) {
+                    Text("Continuar Rascunho")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewDraftDialog = null }) {
+                    Text("Fechar")
+                }
+            }
+        )
+    }
+
+    // View Sent Message Dialog
+    viewMessageDialog?.let { msg ->
+        val client = viewModel.clients.find { it.id == msg.clientId }
+        val clientName = client?.name ?: "Cliente #${msg.clientId}"
+        val phoneNum = client?.phones?.firstOrNull()?.number ?: "Sem número"
+        val formattedDate = sdf.format(Date(msg.timestamp))
+
+        AlertDialog(
+            onDismissRequest = { viewMessageDialog = null },
+            title = { Text("Detalhes da Mensagem Enviada", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Cliente: $clientName ($phoneNum)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Data/Hora: $formattedDate", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Rota: ${msg.route} • ${if (msg.delivered) "Entregue" else "Pendente"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Mensagem:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(msg.text, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewMessageDialog = null }) {
+                    Text("Fechar")
+                }
+            },
+            dismissButton = {}
+        )
+    }
+
+    // Draft Delete Confirmation Dialog
+    draftToDelete?.let { draft ->
+        AlertDialog(
+            onDismissRequest = { draftToDelete = null },
+            title = { Text("Confirmar Eliminação", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+            text = { Text("Deseja realmente apagar este rascunho de mensagem?", fontSize = 13.sp) },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.removeMessageDraft(draft.id)
+                    draftToDelete = null
+                    longClickedDraftId = null
+                }) {
+                    Text("Apagar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { draftToDelete = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    // Sent Message Delete Confirmation Dialog
+    messageToDelete?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { messageToDelete = null },
+            title = { Text("Confirmar Eliminação", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+            text = { Text("Deseja realmente apagar esta mensagem enviada do registo?", fontSize = 13.sp) },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.deleteMessage(msg.id)
+                    messageToDelete = null
+                    longClickedMessageId = null
+                }) {
+                    Text("Apagar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { messageToDelete = null }) {
+                    Text("Cancelar")
                 }
             }
         )

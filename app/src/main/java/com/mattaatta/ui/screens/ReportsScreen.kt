@@ -1,15 +1,18 @@
 package com.mattaatta.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mattaatta.viewmodel.MainViewModel
@@ -146,36 +149,128 @@ fun ReportsScreen(
                     }
                 }
                 1 -> {
-                    LazyColumn(
+                    var selectedFilterClientId by remember { mutableStateOf<Int?>(null) }
+                    var expandedFilter by remember { mutableStateOf(false) }
+                    var selectedDetailMessage by remember { mutableStateOf<com.mattaatta.model.Message?>(null) }
+
+                    val selectedClientName = clients.find { it.id == selectedFilterClientId }?.name ?: "Todos os Clientes"
+                    val filteredMsgs = if (selectedFilterClientId == null) {
+                        messages
+                    } else {
+                        messages.filter { it.clientId == selectedFilterClientId }
+                    }
+
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 16.dp),
-                        contentPadding = PaddingValues(bottom = 70.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (viewModel.logs.isEmpty()) {
-                            item {
-                                Text("Nenhuma atividade registada no log.", modifier = Modifier.padding(16.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { expandedFilter = true },
+                                modifier = Modifier.fillMaxWidth().height(36.dp)
+                            ) {
+                                Text("Filtrar por Cliente: $selectedClientName", fontSize = 12.sp)
                             }
-                        } else {
-                            items(viewModel.logs) { log ->
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(
-                                            text = sdf.format(Date(log.timestamp)),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(text = log.description, fontSize = 13.sp)
+                            DropdownMenu(
+                                expanded = expandedFilter,
+                                onDismissRequest = { expandedFilter = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Todos os Clientes", fontSize = 12.sp) },
+                                    onClick = {
+                                        selectedFilterClientId = null
+                                        expandedFilter = false
+                                    }
+                                )
+                                clients.forEach { client ->
+                                    DropdownMenuItem(
+                                        text = { Text(client.name, fontSize = 12.sp) },
+                                        onClick = {
+                                            selectedFilterClientId = client.id
+                                            expandedFilter = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Text("Mensagens e Comprovativos Enviados (${filteredMsgs.size}):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentPadding = PaddingValues(bottom = 70.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (filteredMsgs.isEmpty()) {
+                                item {
+                                    Text("Nenhuma mensagem ou comprovativo encontrado.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            } else {
+                                items(filteredMsgs) { msg ->
+                                    val client = clients.find { it.id == msg.clientId }
+                                    val clientName = client?.name ?: "Cliente #${msg.clientId}"
+                                    val isReceipt = msg.text.startsWith("Comprovativo de Pagamento")
+                                    val titlePrefix = if (isReceipt) "💳 Comprovativo de Pagamento" else "💬 Mensagem Enviada"
+
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { selectedDetailMessage = msg },
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(titlePrefix, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                                                Text(sdf.format(Date(msg.timestamp)), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Text("Cliente: $clientName", fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                                            Text(msg.text, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text("Rota: ${msg.route} • ${if (msg.delivered) "Entregue" else "Pendente"}", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+
+                    selectedDetailMessage?.let { msg ->
+                        val client = clients.find { it.id == msg.clientId }
+                        val clientName = client?.name ?: "Cliente #${msg.clientId}"
+                        val phoneNum = client?.phones?.firstOrNull()?.number ?: "Sem número"
+
+                        AlertDialog(
+                            onDismissRequest = { selectedDetailMessage = null },
+                            title = { Text("Detalhes da Mensagem / Comprovativo", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Cliente: $clientName", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text("Telemóvel: $phoneNum", fontSize = 11.sp)
+                                    Text("Data/Hora: ${sdf.format(Date(msg.timestamp))}", fontSize = 11.sp)
+                                    Text("Rota de Envio: ${msg.route}", fontSize = 11.sp)
+                                    Text("Estado: ${if (msg.delivered) "Entregue" else "Pendente"}", fontSize = 11.sp)
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text("Conteúdo Completo:", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(msg.text, fontSize = 11.sp, modifier = Modifier.padding(8.dp))
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { selectedDetailMessage = null }) {
+                                    Text("Fechar", fontSize = 11.sp)
+                                }
+                            },
+                            dismissButton = {}
+                        )
                     }
                 }
             }
