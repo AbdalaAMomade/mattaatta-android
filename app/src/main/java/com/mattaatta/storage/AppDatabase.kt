@@ -7,6 +7,7 @@ import com.google.gson.reflect.TypeToken
 import com.mattaatta.model.Client
 import com.mattaatta.model.ClientLink
 import com.mattaatta.model.Message
+import com.mattaatta.model.PaymentInstallment
 import com.mattaatta.model.PendingInvite
 import com.mattaatta.model.Phone
 import com.mattaatta.model.Route
@@ -30,16 +31,19 @@ data class ClientEntity(
     val earphoneConnected: Boolean,
     val galleryConsent: Boolean,
     val linkJson: String?,
-    val pendingInviteJson: String?
+    val pendingInviteJson: String?,
+    val paymentsJson: String?
 ) {
     fun toDomain(): Client {
         val gson = Gson()
         val phonesType = object : TypeToken<List<Phone>>() {}.type
         val listType = object : TypeToken<List<String>>() {}.type
+        val paymentsType = object : TypeToken<List<PaymentInstallment>>() {}.type
         val phonesList: List<Phone> = try { gson.fromJson(phonesJson, phonesType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val instList: List<String> = try { gson.fromJson(institutionsJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val coursesList: List<String> = try { gson.fromJson(coursesJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val discList: List<String> = try { gson.fromJson(disciplinesJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
+        val paymentsList: List<PaymentInstallment> = try { gson.fromJson(paymentsJson, paymentsType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val linkObj = linkJson?.let { try { gson.fromJson(it, ClientLink::class.java) } catch (e: Exception) { null } }
         val inviteObj = pendingInviteJson?.let { try { gson.fromJson(it, PendingInvite::class.java) } catch (e: Exception) { null } }
         val date = try { LocalDate.parse(examDateStr) } catch (e: Exception) { LocalDate.now() }
@@ -60,6 +64,7 @@ data class ClientEntity(
             phoneReachable = phoneReachable,
             earphoneConnected = earphoneConnected,
             galleryConsent = galleryConsent,
+            payments = paymentsList,
             link = linkObj,
             pendingInvite = inviteObj
         )
@@ -85,7 +90,8 @@ data class ClientEntity(
                 earphoneConnected = client.earphoneConnected,
                 galleryConsent = client.galleryConsent,
                 linkJson = client.link?.let { gson.toJson(it) },
-                pendingInviteJson = client.pendingInvite?.let { gson.toJson(it) }
+                pendingInviteJson = client.pendingInvite?.let { gson.toJson(it) },
+                paymentsJson = gson.toJson(client.payments)
             )
         }
     }
@@ -159,7 +165,7 @@ interface MessageDao {
     suspend fun deleteMessage(msgId: String)
 }
 
-@Database(entities = [ClientEntity::class, MessageEntity::class], version = 4, exportSchema = false)
+@Database(entities = [ClientEntity::class, MessageEntity::class], version = 5, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun clientDao(): ClientDao
     abstract fun messageDao(): MessageDao
