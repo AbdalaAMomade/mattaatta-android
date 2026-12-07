@@ -679,7 +679,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addClientPayment(clientId: Int, amount: Double, comment: String = "", sendSms: Boolean = false) {
+    fun addClientPayment(clientId: Int, amount: Double, comment: String = "", sendSms: Boolean = false, route: Route = Route.APP_DIRETO) {
         val client = clients.find { it.id == clientId } ?: return
         val installment = PaymentInstallment(
             id = System.currentTimeMillis().toString(),
@@ -702,14 +702,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addLog(logMsg)
 
         if (sendSms) {
-            if (client.phones.isEmpty() || client.phones.first().number.isBlank()) {
+            val phoneList = updatedClient.phones
+            if (phoneList.isEmpty() || phoneList.first().number.isBlank()) {
                 addLog("⚠️ Não foi possível enviar comprovativo por SMS para ${client.name}: cliente sem número de telemóvel registado.")
             } else {
-                val phone = client.phones.first().number
-                val route = if (client.anyEncrypted()) Route.DIRECT_ENCRYPTED else if (twilioConfigured) Route.TWILIO else Route.APP_DIRETO
+                val phone = phoneList.first().number
                 val smsContent = "Comprovativo de Pagamento - ${client.name}:\nValor Prestação: ${formatCurrency(amount)}$commentNote\nData/Hora: $dateStr\nTotal Contratado: ${formatCurrency(client.amountDue)}\nTotal Pago: ${formatCurrency(updatedClient.totalPaid)}\nValor Por Pagar: ${formatCurrency(updatedClient.outstanding())}"
                 sendMessage(clientId, smsContent, route)
-                addLog("Comprovativo automático enviado via SMS para $phone (${client.name})")
+                addLog("Comprovativo automático enviado via SMS para $phone (${client.name}) [Rota: $route]")
             }
         }
     }

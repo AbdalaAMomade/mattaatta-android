@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.mattaatta.model.Client
 import com.mattaatta.model.PaymentInstallment
 import com.mattaatta.model.Phone
+import com.mattaatta.model.Route
 import com.mattaatta.model.formatCurrency
 import com.mattaatta.viewmodel.MainViewModel
 import com.mattaatta.viewmodel.Screen
@@ -634,6 +635,7 @@ fun ClientsScreen(
         var paymentAmountFormatted by remember { mutableStateOf("") }
         var paymentCommentInput by remember { mutableStateOf("") }
         var sendSmsReceipt by remember { mutableStateOf(false) } // Default false!
+        var selectedRouteOption by remember { mutableStateOf(0) } // 0 = SIM (default)
         var showNoPhoneError by remember { mutableStateOf(false) }
         var isHistoryExpanded by remember { mutableStateOf(false) } // Expandable history!
 
@@ -996,6 +998,40 @@ fun ClientsScreen(
                         Text("Enviar comprovativo automático por SMS", fontSize = 11.sp)
                     }
 
+                    if (sendSmsReceipt) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 24.dp, top = 2.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Rota de Envio do Comprovativo:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            val routeLabels = listOf(
+                                "SIM (não criptografada)",
+                                "App Direto",
+                                "Criptografada",
+                                "Gateway"
+                            )
+                            routeLabels.forEachIndexed { index, label ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(26.dp)
+                                        .clickable { selectedRouteOption = index },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = selectedRouteOption == index,
+                                        onClick = { selectedRouteOption = index },
+                                        modifier = Modifier.scale(0.8f)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(label, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1019,7 +1055,13 @@ fun ClientsScreen(
                 Button(
                     onClick = {
                         if (parsedAmount > 0.0) {
-                            viewModel.addClientPayment(currentClient.id, parsedAmount, paymentCommentInput, sendSmsReceipt)
+                            val resolvedRoute = when (selectedRouteOption) {
+                                0, 1 -> Route.APP_DIRETO
+                                2 -> Route.DIRECT_ENCRYPTED
+                                3 -> Route.TWILIO
+                                else -> Route.APP_DIRETO
+                            }
+                            viewModel.addClientPayment(currentClient.id, parsedAmount, paymentCommentInput, sendSmsReceipt, resolvedRoute)
                             paymentAmountFormatted = ""
                             paymentCommentInput = ""
                         }
