@@ -1,10 +1,13 @@
 package com.mattaatta.viewmodel
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SmsManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -783,6 +786,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun sendSmsReal(phoneNumber: String, text: String) {
         try {
             val context = getApplication<Application>()
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                addLog("❌ Erro ao enviar SMS para $phoneNumber: Permissão SEND_SMS não concedida.")
+                return
+            }
+
             val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 context.getSystemService(SmsManager::class.java)
             } else {
