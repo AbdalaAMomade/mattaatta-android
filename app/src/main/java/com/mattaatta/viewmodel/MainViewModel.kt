@@ -1,11 +1,13 @@
 package com.mattaatta.viewmodel
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
@@ -24,6 +26,7 @@ import com.mattaatta.model.Phone
 import com.mattaatta.model.Route
 import com.mattaatta.model.formatCurrency
 import com.mattaatta.model.ScheduledMessage
+import com.mattaatta.model.SimInfo
 import com.mattaatta.storage.AppDatabase
 import com.mattaatta.storage.ClientEntity
 import com.mattaatta.storage.MessageEntity
@@ -80,6 +83,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val json = prefs.getString("saved_scheduled", null) ?: return emptyList()
         val type = object : TypeToken<List<ScheduledMessage>>() {}.type
         return try { gson.fromJson(json, type) ?: emptyList() } catch (e: Exception) { emptyList() }
+    }
+
+    var availableSims by mutableStateOf<List<SimInfo>>(emptyList())
+        private set
+
+    var selectedSimSubscriptionId by mutableStateOf(-1)
+        private set
+
+    fun updateSelectedSimSubscriptionId(subId: Int) {
+        selectedSimSubscriptionId = subId
+        addLog("SIM de envio atualizado para Subscription ID: $subId")
+    }
+
+    fun refreshSims() {
+        val context = getApplication<Application>()
+        availableSims = getAvailableSims(context)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun getAvailableSims(context: Context): List<SimInfo> {
+        val list = mutableListOf<SimInfo>()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                val subManager = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                val subs = subManager?.activeSubscriptionInfoList
+                if (!subs.isNullOrEmpty()) {
+                    for (sub in subs) {
+                        list.add(
+                            SimInfo(
+                                subscriptionId = sub.subscriptionId,
+                                displayName = sub.displayName?.toString() ?: "SIM ${sub.simSlotIndex + 1}",
+                                carrierName = sub.carrierName?.toString() ?: "",
+                                slotIndex = sub.simSlotIndex
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to get SIM list", e)
+        }
+        if (list.isEmpty()) {
+            list.add(SimInfo(-1, "SIM Padrão do Sistema", "", 0))
+        } else if (selectedSimSubscriptionId == -1 && list.isNotEmpty()) {
+            selectedSimSubscriptionId = list.first().subscriptionId
+        }
+        return list
     }
 
     var isLocked by mutableStateOf(true)

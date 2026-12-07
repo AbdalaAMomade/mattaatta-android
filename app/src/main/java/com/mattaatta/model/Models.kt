@@ -138,3 +138,10 @@ data class MessageDraft(
                this.clientSelection == other.clientSelection
     }
 }
+
+data class SimInfo(
+    val subscriptionId: Int,
+    val displayName: String,
+    val carrierName: String,
+    val slotIndex: Int
+)

@@ -115,6 +115,44 @@ fun SettingsScreen(
             }
 
             item {
+                LaunchedEffect(Unit) {
+                    viewModel.refreshSims()
+                }
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Configuração de Cartão SIM para Envio de SMS", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("Selecione o cartão SIM a utilizar para enviar os comprovativos e mensagens via SIM:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                        val sims = viewModel.availableSims
+                        if (sims.isEmpty()) {
+                            Text("Nenhum SIM detetado ou permissões pendentes.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                            Button(onClick = { viewModel.refreshSims() }, modifier = Modifier.height(32.dp)) {
+                                Text("Atualizar SIMs", fontSize = 11.sp)
+                            }
+                        } else {
+                            sims.forEach { sim ->
+                                val isSelected = viewModel.selectedSimSubscriptionId == sim.subscriptionId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(32.dp)
+                                        .clickable { viewModel.updateSelectedSimSubscriptionId(sim.subscriptionId) },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("${sim.displayName} (${sim.carrierName.ifBlank { "Slot ${sim.slotIndex + 1}" }})", fontSize = 12.sp)
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = { viewModel.updateSelectedSimSubscriptionId(sim.subscriptionId) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Definições Gerais e Ocultação", fontWeight = FontWeight.Bold, maxLines = 1)
