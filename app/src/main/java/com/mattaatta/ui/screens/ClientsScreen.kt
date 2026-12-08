@@ -259,11 +259,11 @@ fun ClientsScreen(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 4.dp, bottom = 2.dp)
-                                    .border(2.dp, theme.containerBorder, RoundedCornerShape(12.dp)),
+                                    .padding(vertical = 2.dp)
+                                    .border(2.dp, theme.containerBorder, RoundedCornerShape(10.dp)),
                                 color = theme.headerBg,
-                                shape = RoundedCornerShape(12.dp),
-                                shadowElevation = 6.dp
+                                shape = RoundedCornerShape(10.dp),
+                                shadowElevation = 8.dp
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -282,16 +282,16 @@ fun ClientsScreen(
                         }
 
                         courseMap.forEach { (course, clientList) ->
-                            // Sticky Course Header (stays pinned at top until all associated students finish)
+                            // Sticky Course Header (stays stacked below institution header until all associated students finish)
                             stickyHeader(key = "sticky_course_${inst}_$course") {
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 8.dp, top = 2.dp, bottom = 2.dp)
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
                                         .border(1.5.dp, theme.containerBorder, RoundedCornerShape(8.dp)),
                                     color = theme.courseBg,
                                     shape = RoundedCornerShape(8.dp),
-                                    shadowElevation = 3.dp
+                                    shadowElevation = 4.dp
                                 ) {
                                     Row(
                                         modifier = Modifier
