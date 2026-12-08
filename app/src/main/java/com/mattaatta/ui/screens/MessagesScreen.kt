@@ -81,6 +81,22 @@ fun MessagesScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showCreateWizard by remember { mutableStateOf(false) }
 
+    val allRoutes = remember { listOf(Route.SIM, Route.APP_DIRETO, Route.DIRECT_ENCRYPTED, Route.TWILIO, Route.VONAGE, Route.MESSAGE_BIRD) }
+    val routeLabels = remember {
+        mapOf(
+            Route.SIM to "Cartão SIM (SMS)",
+            Route.APP_DIRETO to "App Direto",
+            Route.DIRECT_ENCRYPTED to "Criptografada",
+            Route.TWILIO to "Twilio (Gateway)",
+            Route.VONAGE to "Vonage (Gateway)",
+            Route.MESSAGE_BIRD to "MessageBird (Gateway)"
+        )
+    }
+    val selectedWizardRoutes = remember { mutableStateMapOf<Route, Boolean>() }
+    LaunchedEffect(Unit) {
+        allRoutes.forEach { r -> selectedWizardRoutes[r] = viewModel.favoriteRoutes.contains(r) }
+    }
+
     val selectedInstitutions = remember { mutableStateMapOf<String, Boolean>() }
     // Multi-discipline selection map (discipline name -> boolean)
     val selectedDisciplinesMap = remember { mutableStateMapOf<String, Boolean>() }
@@ -710,6 +726,44 @@ fun MessagesScreen(
                             textAlign = TextAlign.End
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Rotas de Envio (Favoritas / Múltiplas):", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 90.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .padding(2.dp)
+                    ) {
+                        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            items(allRoutes) { route ->
+                                val isChecked = selectedWizardRoutes[route] == true
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(26.dp)
+                                        .clickable { selectedWizardRoutes[route] = !isChecked },
+                                    color = if (isChecked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(routeLabels[route] ?: route.name, fontSize = 11.sp)
+                                        Box(modifier = Modifier.scale(0.5f)) {
+                                            Checkbox(
+                                                checked = isChecked,
+                                                onCheckedChange = { checked -> selectedWizardRoutes[route] = checked }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -918,10 +972,11 @@ fun MessagesScreen(
                         timestamp = System.currentTimeMillis()
                     }
 
+                    val chosenRoutes = allRoutes.filter { selectedWizardRoutes[it] == true }.ifEmpty { listOf(Route.SIM) }
                     val discStr = if (pendingDisciplinesText.isNotBlank()) pendingDisciplinesText else selectedDisciplinesMap.filter { it.value }.keys.joinToString(", ")
-                    viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false)
+                    viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false, chosenRoutes)
                     if (messageTextInputSecond.isNotBlank()) {
-                        viewModel.createScheduledMessage(targetIds, messageTextInputSecond, timestamp + (delayMinutesInput.toLongOrNull() ?: 10L) * 60000L, chosenInsts, discStr, false)
+                        viewModel.createScheduledMessage(targetIds, messageTextInputSecond, timestamp + (delayMinutesInput.toLongOrNull() ?: 10L) * 60000L, chosenInsts, discStr, false, chosenRoutes)
                     }
 
                     showSendConfirmation = false

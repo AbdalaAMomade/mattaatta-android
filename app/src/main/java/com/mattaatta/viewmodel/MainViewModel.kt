@@ -85,6 +85,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return try { gson.fromJson(json, type) ?: emptyList() } catch (e: Exception) { emptyList() }
     }
 
+    var favoriteRoutes by mutableStateOf<Set<Route>>(setOf(Route.SIM))
+        private set
+
+    private fun loadFavoriteRoutesFromPrefs() {
+        try {
+            val json = prefs.getString("favorite_routes_json", null)
+            if (json != null) {
+                val type = object : TypeToken<List<Route>>() {}.type
+                val list = gson.fromJson<List<Route>>(json, type)
+                if (!list.isNullOrEmpty()) {
+                    favoriteRoutes = list.toSet()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to load favorite routes", e)
+        }
+    }
+
+    fun updateFavoriteRoutes(routes: Set<Route>) {
+        if (routes.isNotEmpty()) {
+            favoriteRoutes = routes
+            try {
+                val json = gson.toJson(routes.toList())
+                prefs.edit().putString("favorite_routes_json", json).apply()
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to save favorite routes", e)
+            }
+        }
+    }
+
     var availableSims by mutableStateOf<List<SimInfo>>(emptyList())
         private set
 
@@ -536,6 +566,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         loadData()
+        loadFavoriteRoutesFromPrefs()
     }
 
     private fun loadData() {
@@ -923,8 +954,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scheduledTimestamp: Long,
         institutions: List<String>,
         discipline: String,
-        forceNow: Boolean
+        forceNow: Boolean,
+        routes: List<Route> = listOf(Route.SIM)
     ) {
+        if (routes.isNotEmpty()) {
+            updateFavoriteRoutes(routes.toSet())
+        }
         val currentTime = System.currentTimeMillis()
         val isFuture = scheduledTimestamp > currentTime && !forceNow
 
@@ -942,10 +977,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             saveScheduledToPrefs()
         } else {
             for (cid in clientIds) {
-                val client = clients.find { it.id == cid }
-                val phoneInside = client?.phones?.firstOrNull()?.encrypted ?: true
-                val route = if (phoneInside) Route.DIRECT_ENCRYPTED else if (twilioConfigured) Route.TWILIO else Route.APP_DIRETO
-                sendMessage(cid, text, route)
+                for (route in routes) {
+                    sendMessage(cid, text, route)
+                }
             }
         }
     }
