@@ -83,6 +83,61 @@ fun parseInputDigits(formatted: String): Double {
     return digits.toDoubleOrNull() ?: 0.0
 }
 
+private data class InstColorTheme(
+    val headerBg: Color,
+    val headerText: Color,
+    val containerBorder: Color,
+    val containerBg: Color,
+    val courseBg: Color,
+    val courseText: Color
+)
+
+private fun getInstTheme(index: Int): InstColorTheme {
+    val themes = listOf(
+        InstColorTheme(
+            headerBg = Color(0xFF1E3A8A),
+            headerText = Color(0xFFFFFFFF),
+            containerBorder = Color(0xFF3B82F6),
+            containerBg = Color(0xFFF0F6FF),
+            courseBg = Color(0xFFDBEAFE),
+            courseText = Color(0xFF1E40AF)
+        ),
+        InstColorTheme(
+            headerBg = Color(0xFF065F46),
+            headerText = Color(0xFFFFFFFF),
+            containerBorder = Color(0xFF10B981),
+            containerBg = Color(0xFFF0FDF4),
+            courseBg = Color(0xFFD1FAE5),
+            courseText = Color(0xFF064E3B)
+        ),
+        InstColorTheme(
+            headerBg = Color(0xFF581C87),
+            headerText = Color(0xFFFFFFFF),
+            containerBorder = Color(0xFF8B5CF6),
+            containerBg = Color(0xFFF5F3FF),
+            courseBg = Color(0xFFEDE9FE),
+            courseText = Color(0xFF4C1D95)
+        ),
+        InstColorTheme(
+            headerBg = Color(0xFF7C2D12),
+            headerText = Color(0xFFFFFFFF),
+            containerBorder = Color(0xFFF59E0B),
+            containerBg = Color(0xFFFFFBEB),
+            courseBg = Color(0xFFFEF3C7),
+            courseText = Color(0xFF78350F)
+        ),
+        InstColorTheme(
+            headerBg = Color(0xFF134E4A),
+            headerText = Color(0xFFFFFFFF),
+            containerBorder = Color(0xFF14B8A6),
+            containerBg = Color(0xFFF0FDFA),
+            courseBg = Color(0xFFCCFBF1),
+            courseText = Color(0xFF115E59)
+        )
+    )
+    return themes[index % themes.size]
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun ClientsScreen(
@@ -187,7 +242,7 @@ fun ClientsScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 70.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (groupedClients.isEmpty()) {
                     item {
@@ -196,187 +251,208 @@ fun ClientsScreen(
                         }
                     }
                 } else {
-                    groupedClients.forEach { (inst, courseMap) ->
-                        item(key = "inst_header_$inst") {
+                    groupedClients.entries.forEachIndexed { instIndex, (inst, courseMap) ->
+                        val theme = getInstTheme(instIndex)
+
+                        item(key = "inst_wrapper_$inst") {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 8.dp, bottom = 2.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(8.dp)
+                                    .border(2.dp, theme.containerBorder, RoundedCornerShape(12.dp)),
+                                color = theme.containerBg,
+                                shape = RoundedCornerShape(12.dp)
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = "🏛️ $inst",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                        }
-
-                        courseMap.forEach { (course, clientList) ->
-                            item(key = "course_header_${inst}_$course") {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 8.dp, top = 4.dp, bottom = 2.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    // Institution Header Card
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = theme.headerBg,
+                                        shape = RoundedCornerShape(8.dp)
                                     ) {
-                                        Text(
-                                            text = "🎓 $course (${clientList.size})",
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "🏛️ $inst",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = theme.headerText
+                                            )
+                                        }
                                     }
-                                }
-                            }
 
-                            items(clientList, key = { client -> "${inst}_${course}_${client.id}" }) { client ->
-                                Box(modifier = Modifier.padding(start = 8.dp)) {
-                                    val isExpanded = expandedCardId == client.id
-
-                                    Card(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .combinedClickable(
-                                                onClick = {
-                                                    expandedCardId = if (isExpanded) null else client.id
-                                                },
-                                                onLongClick = {
-                                                    longClickedClient = if (longClickedClient == client.id) null else client.id
-                                                }
-                                            ),
-                                        elevation = CardDefaults.cardElevation(2.dp)
-                                    ) {
-                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
+                                    // Courses and Client Cards
+                                    courseMap.forEach { (course, clientList) ->
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            // Course Sub-header
+                                            Surface(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 4.dp),
+                                                color = theme.courseBg,
+                                                shape = RoundedCornerShape(6.dp)
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.weight(1f),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    if (client.phones.isEmpty() || client.institutions.isEmpty() || client.courses.isEmpty()) {
-                                                        Text("⚠️", fontSize = 12.sp)
-                                                        Spacer(modifier = Modifier.width(4.dp))
-                                                    }
-
-                                                    Text(text = client.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Icon(
-                                                        imageVector = Icons.Default.ArrowForward,
-                                                        contentDescription = "Seta Direita",
-                                                        tint = Color(0xFF2E7D32),
-                                                        modifier = Modifier.size(16.dp)
+                                                    Text(
+                                                        text = "🎓 $course (${clientList.size})",
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp,
+                                                        color = theme.courseText
                                                     )
                                                 }
+                                            }
 
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    if (longClickedClient == client.id) {
-                                                        IconButton(
+                                            // Client Cards
+                                            clientList.forEach { client ->
+                                                val isExpanded = expandedCardId == client.id
+
+                                                Card(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 6.dp)
+                                                        .combinedClickable(
                                                             onClick = {
-                                                                clientToEdit = client
-                                                                longClickedClient = null
+                                                                expandedCardId = if (isExpanded) null else client.id
                                                             },
-                                                            modifier = Modifier.size(28.dp)
+                                                            onLongClick = {
+                                                                longClickedClient = if (longClickedClient == client.id) null else client.id
+                                                            }
+                                                        ),
+                                                    elevation = CardDefaults.cardElevation(2.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                                        }
-                                                        Spacer(modifier = Modifier.width(4.dp))
-                                                        IconButton(
-                                                            onClick = {
-                                                                if (client.totalPaid > 0.0) {
-                                                                    clientInUseWarning = client
-                                                                } else {
-                                                                    clientToDelete = client
+                                                            Row(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                if (client.phones.isEmpty() || client.institutions.isEmpty() || client.courses.isEmpty()) {
+                                                                    Text("⚠️", fontSize = 12.sp)
+                                                                    Spacer(modifier = Modifier.width(4.dp))
                                                                 }
-                                                                longClickedClient = null
-                                                            },
-                                                            modifier = Modifier.size(28.dp)
-                                                        ) {
-                                                            Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+
+                                                                Text(text = client.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                                                Spacer(modifier = Modifier.width(6.dp))
+                                                                Icon(
+                                                                    imageVector = Icons.Default.ArrowForward,
+                                                                    contentDescription = "Seta Direita",
+                                                                    tint = Color(0xFF2E7D32),
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+
+                                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                                if (longClickedClient == client.id) {
+                                                                    IconButton(
+                                                                        onClick = {
+                                                                            clientToEdit = client
+                                                                            longClickedClient = null
+                                                                        },
+                                                                        modifier = Modifier.size(28.dp)
+                                                                    ) {
+                                                                        Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                                                    }
+                                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                                    IconButton(
+                                                                        onClick = {
+                                                                            if (client.totalPaid > 0.0) {
+                                                                                clientInUseWarning = client
+                                                                            } else {
+                                                                                clientToDelete = client
+                                                                            }
+                                                                            longClickedClient = null
+                                                                        },
+                                                                        modifier = Modifier.size(28.dp)
+                                                                    ) {
+                                                                        Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                                                    }
+                                                                } else {
+                                                                    Icon(
+                                                                        imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                                        contentDescription = "Expandir/Colapsar",
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                }
+                                                            }
                                                         }
-                                                    } else {
-                                                        Icon(
-                                                            imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                                            contentDescription = "Expandir/Colapsar",
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
 
-                                            if (!isExpanded) {
-                                                val paidPercent = if (client.amountDue > 0.0) ((client.totalPaid / client.amountDue) * 100).toInt() else 0
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Text(text = "∑: ${formatCurrency(client.amountDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    Text(text = "Pago: $paidPercent%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                                                    Text(
-                                                        text = "Resto: ${formatCurrency(client.outstanding(), viewModel.maskFinancialInfo)}",
-                                                        fontSize = 11.sp,
-                                                        color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            }
+                                                        if (!isExpanded) {
+                                                            val paidPercent = if (client.amountDue > 0.0) ((client.totalPaid / client.amountDue) * 100).toInt() else 0
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                            ) {
+                                                                Text(text = "∑: ${formatCurrency(client.amountDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                                Text(text = "Pago: $paidPercent%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                                                                Text(
+                                                                    text = "Resto: ${formatCurrency(client.outstanding(), viewModel.maskFinancialInfo)}",
+                                                                    fontSize = 11.sp,
+                                                                    color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                            }
+                                                        }
 
-                                            if (isExpanded) {
-                                                Text(text = "Insts: ${client.institutions.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                if (client.courses.isNotEmpty()) {
-                                                    Text(text = "Cursos: ${client.courses.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                                Text(text = "Discs: ${client.disciplines.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        if (isExpanded) {
+                                                            Text(text = "Insts: ${client.institutions.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                            if (client.courses.isNotEmpty()) {
+                                                                Text(text = "Cursos: ${client.courses.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                            }
+                                                            Text(text = "Discs: ${client.disciplines.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                                                Spacer(modifier = Modifier.height(2.dp))
-                                                val paidPercent = if (client.amountDue > 0.0) ((client.totalPaid / client.amountDue) * 100).toInt() else 0
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Text(text = "∑: ${formatCurrency(client.amountDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp)
-                                                    Text(text = "Pago: $paidPercent%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                                                    Text(
-                                                        text = "Resto: ${formatCurrency(client.outstanding(), viewModel.maskFinancialInfo)}",
-                                                        fontSize = 11.sp,
-                                                        color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
+                                                            Spacer(modifier = Modifier.height(2.dp))
+                                                            val paidPercent = if (client.amountDue > 0.0) ((client.totalPaid / client.amountDue) * 100).toInt() else 0
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                            ) {
+                                                                Text(text = "∑: ${formatCurrency(client.amountDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp)
+                                                                Text(text = "Pago: $paidPercent%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                                                                Text(
+                                                                    text = "Resto: ${formatCurrency(client.outstanding(), viewModel.maskFinancialInfo)}",
+                                                                    fontSize = 11.sp,
+                                                                    color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                            }
 
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    val effectiveExamDate = viewModel.getClientExamDate(client)
-                                                    val examDateText = com.mattaatta.model.formatClientExamDateText(effectiveExamDate)
-                                                    Text(text = examDateText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    TextButton(
-                                                        onClick = { clientPaymentsDialog = client },
-                                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                                        modifier = Modifier.height(26.dp)
-                                                    ) {
-                                                        Text("💳 Gerir Pagamentos (${client.payments.size})", fontSize = 11.sp)
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                val effectiveExamDate = viewModel.getClientExamDate(client)
+                                                                val examDateText = com.mattaatta.model.formatClientExamDateText(effectiveExamDate)
+                                                                Text(text = examDateText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                                TextButton(
+                                                                    onClick = { clientPaymentsDialog = client },
+                                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                                                    modifier = Modifier.height(26.dp)
+                                                                ) {
+                                                                    Text("💳 Gerir Pagamentos (${client.payments.size})", fontSize = 11.sp)
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
