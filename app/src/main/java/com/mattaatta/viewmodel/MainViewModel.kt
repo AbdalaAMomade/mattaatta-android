@@ -310,17 +310,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val now = LocalDate.now()
         val fmt = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy")
         val allDates = mutableListOf<LocalDate>()
-        client.disciplines.forEach { disc ->
-            disciplineSchedules.entries.forEach { (key, schedStr) ->
-                if (key.endsWith("::$disc") || key == disc) {
-                    try {
-                        val datePart = schedStr.trim().split(" ").firstOrNull() ?: ""
-                        val parsed = LocalDate.parse(datePart, fmt)
-                        allDates.add(parsed)
-                    } catch (e: Exception) {}
+
+        val insts = if (client.institutions.isNotEmpty()) client.institutions else listOf("")
+        val courses = if (client.courses.isNotEmpty()) client.courses else listOf("")
+
+        for (inst in insts) {
+            for (course in courses) {
+                for (disc in client.disciplines) {
+                    val schedStr = getSchedule(inst, course, disc)
+                    if (schedStr.isNotBlank()) {
+                        try {
+                            val datePart = schedStr.trim().split(" ").firstOrNull() ?: ""
+                            val parsed = LocalDate.parse(datePart, fmt)
+                            allDates.add(parsed)
+                        } catch (e: Exception) {}
+                    }
                 }
             }
         }
+
         val datesList = if (allDates.isNotEmpty()) allDates else listOf(client.examDate)
         val upcoming = datesList.distinct().filter { !it.isBefore(now) }.sorted()
         return upcoming.firstOrNull()
