@@ -237,7 +237,7 @@ fun ClientsScreen(
                     Icon(Icons.Default.Share, contentDescription = "Emparelhar QR", modifier = Modifier.size(20.dp))
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
