@@ -109,7 +109,7 @@ fun ClientsScreen(
         client.name.contains(searchQuery, ignoreCase = true) ||
             client.disciplines.any { d -> d.contains(searchQuery, ignoreCase = true) } ||
             client.institutions.any { inst -> inst.contains(searchQuery, ignoreCase = true) }
-    }
+    }.sortedWith(compareBy(java.text.Collator.getInstance(Locale("pt", "PT"))) { it.name })
 
     val sdf = SimpleDateFormat("dd-MM-yyyy HH:mm", Locale.getDefault())
 
@@ -292,8 +292,8 @@ fun ClientsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     val effectiveExamDate = viewModel.getClientExamDate(client)
-                                    val daysUntil = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), effectiveExamDate)
-                                    Text(text = "Exame em: ${effectiveExamDate.format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))} (${daysUntil}d)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val examDateText = com.mattaatta.model.formatClientExamDateText(effectiveExamDate)
+                                    Text(text = examDateText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     TextButton(
                                         onClick = { clientPaymentsDialog = client },
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),

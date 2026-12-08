@@ -35,7 +35,7 @@ fun DashboardScreen(
         it.name.contains(searchQuery, ignoreCase = true) ||
             it.disciplines.any { d -> d.contains(searchQuery, ignoreCase = true) } ||
             it.institutions.any { inst -> inst.contains(searchQuery, ignoreCase = true) }
-    }
+    }.sortedWith(compareBy(java.text.Collator.getInstance(java.util.Locale("pt", "PT"))) { it.name })
 
     Scaffold { padding ->
         Column(
@@ -125,8 +125,8 @@ fun ClientItemCard(client: Client, viewModel: MainViewModel, onClick: () -> Unit
             Text(text = "${client.institutions.joinToString(", ")} • ${courseStr}Discs: ${client.disciplines.joinToString(", ")}", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
             Spacer(modifier = Modifier.height(2.dp))
             val effectiveExamDate = viewModel.getClientExamDate(client)
-            val daysUntil = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), effectiveExamDate)
-            Text(text = "Exame em: $effectiveExamDate ($daysUntil dias)", fontSize = 12.sp)
+            val examDateText = com.mattaatta.model.formatClientExamDateText(effectiveExamDate)
+            Text(text = examDateText, fontSize = 12.sp)
         }
     }
 }

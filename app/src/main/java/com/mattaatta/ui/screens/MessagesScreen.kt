@@ -60,8 +60,9 @@ private data class DiscOption(
     val displayLabel: String get() = "$disc ($schedule)"
 }
 
-private fun isDateMatchingSchedule(examDate: java.time.LocalDate, scheduleStr: String): Boolean {
+private fun isDateMatchingSchedule(examDate: java.time.LocalDate?, scheduleStr: String): Boolean {
     if (scheduleStr.isBlank()) return true
+    if (examDate == null) return false
     val datePart = scheduleStr.trim().split(" ").firstOrNull() ?: ""
     val fmt = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy")
     return try {
@@ -499,7 +500,8 @@ fun MessagesScreen(
 
                                     val canToggle = isChecked || (chosenOptsList.size < 2 && (chosenOptsList.isEmpty() || run {
                                         val firstOpt = chosenOptsList.first()
-                                        firstOpt.schedule == opt.schedule
+                                        val isDifferentDiscAndCourse = firstOpt.disc != opt.disc && firstOpt.course != opt.course
+                                        firstOpt.schedule == opt.schedule && !isDifferentDiscAndCourse
                                     }))
 
                                     Surface(

@@ -306,7 +306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addLog("Todos os rascunhos limpos.")
     }
 
-    fun getClientExamDate(client: Client): LocalDate {
+    fun getClientExamDate(client: Client): LocalDate? {
         val now = LocalDate.now()
         val fmt = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy")
         val allDates = mutableListOf<LocalDate>()
@@ -321,9 +321,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        if (allDates.isEmpty()) return client.examDate
-        val sorted = allDates.distinct().sorted()
-        return sorted.firstOrNull { !it.isBefore(now) } ?: sorted.last()
+        val datesList = if (allDates.isNotEmpty()) allDates else listOf(client.examDate)
+        val upcoming = datesList.distinct().filter { !it.isBefore(now) }.sorted()
+        return upcoming.firstOrNull()
     }
 
     var logs by mutableStateOf<List<LogEntry>>(

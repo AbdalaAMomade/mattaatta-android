@@ -15,6 +15,16 @@ fun formatCurrency(amount: Double, masked: Boolean = false): String {
     return "${formatter.format(amount)} MT"
 }
 
+fun formatClientExamDateText(effectiveDate: LocalDate?): String {
+    val now = LocalDate.now()
+    if (effectiveDate == null || effectiveDate.isBefore(now)) {
+        return "Exame em: — (0d)"
+    }
+    val daysUntil = ChronoUnit.DAYS.between(now, effectiveDate)
+    val formattedDate = effectiveDate.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy"))
+    return "Exame em: $formattedDate (${daysUntil}d)"
+}
+
 enum class Provider(val label: String, val cost: Double) {
     TWILIO("Twilio (SMS)", 4.50),
     VONAGE("Vonage (SMS)", 3.80),
