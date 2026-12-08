@@ -20,8 +20,11 @@ fun formatClientExamDateText(effectiveDate: LocalDate?): String {
     if (effectiveDate == null || effectiveDate.isBefore(now)) {
         return "Exame em: — (0d)"
     }
-    val daysUntil = ChronoUnit.DAYS.between(now, effectiveDate)
     val formattedDate = effectiveDate.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy"))
+    if (effectiveDate.isEqual(now)) {
+        return "Exame em: $formattedDate (HOJE)"
+    }
+    val daysUntil = ChronoUnit.DAYS.between(now, effectiveDate)
     return "Exame em: $formattedDate (${daysUntil}d)"
 }
 
