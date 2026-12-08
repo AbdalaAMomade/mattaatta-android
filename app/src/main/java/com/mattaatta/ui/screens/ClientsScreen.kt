@@ -241,7 +241,7 @@ fun ClientsScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 70.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 70.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (groupedClients.isEmpty()) {
@@ -259,7 +259,7 @@ fun ClientsScreen(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
+                                    .padding(vertical = 4.dp)
                                     .border(2.dp, theme.containerBorder, RoundedCornerShape(10.dp)),
                                 color = theme.headerBg,
                                 shape = RoundedCornerShape(10.dp),
@@ -268,7 +268,7 @@ fun ClientsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
