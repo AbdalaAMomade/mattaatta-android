@@ -18,7 +18,7 @@ fun formatCurrency(amount: Double, masked: Boolean = false): String {
 fun formatClientExamDateText(effectiveDate: LocalDate?): String {
     val now = LocalDate.now()
     if (effectiveDate == null || effectiveDate.isBefore(now)) {
-        return "Exame em: — (0d)"
+        return "Exame em: —"
     }
     val formattedDate = effectiveDate.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy"))
     if (effectiveDate.isEqual(now)) {
