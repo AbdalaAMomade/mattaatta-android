@@ -282,8 +282,8 @@ fun ClientsScreen(
                         }
 
                         courseMap.forEach { (course, clientList) ->
-                            // Sticky Course Header
-                            stickyHeader(key = "sticky_course_${inst}_$course") {
+                            // Course Header (regular item scrolling under sticky institution header)
+                            item(key = "course_${inst}_$course") {
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
