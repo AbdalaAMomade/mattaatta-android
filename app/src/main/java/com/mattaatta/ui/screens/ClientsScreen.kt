@@ -98,7 +98,7 @@ private fun getInstTheme(index: Int): InstColorTheme {
             headerBg = Color(0xFF1E3A8A),
             headerText = Color(0xFFFFFFFF),
             containerBorder = Color(0xFF3B82F6),
-            containerBg = Color(0xFFF0F6FF),
+            containerBg = Color.Transparent,
             courseBg = Color(0xFFDBEAFE),
             courseText = Color(0xFF1E40AF)
         ),
@@ -106,7 +106,7 @@ private fun getInstTheme(index: Int): InstColorTheme {
             headerBg = Color(0xFF065F46),
             headerText = Color(0xFFFFFFFF),
             containerBorder = Color(0xFF10B981),
-            containerBg = Color(0xFFF0FDF4),
+            containerBg = Color.Transparent,
             courseBg = Color(0xFFD1FAE5),
             courseText = Color(0xFF064E3B)
         ),
@@ -114,7 +114,7 @@ private fun getInstTheme(index: Int): InstColorTheme {
             headerBg = Color(0xFF581C87),
             headerText = Color(0xFFFFFFFF),
             containerBorder = Color(0xFF8B5CF6),
-            containerBg = Color(0xFFF5F3FF),
+            containerBg = Color.Transparent,
             courseBg = Color(0xFFEDE9FE),
             courseText = Color(0xFF4C1D95)
         ),
@@ -122,7 +122,7 @@ private fun getInstTheme(index: Int): InstColorTheme {
             headerBg = Color(0xFF7C2D12),
             headerText = Color(0xFFFFFFFF),
             containerBorder = Color(0xFFF59E0B),
-            containerBg = Color(0xFFFFFBEB),
+            containerBg = Color.Transparent,
             courseBg = Color(0xFFFEF3C7),
             courseText = Color(0xFF78350F)
         ),
@@ -130,7 +130,7 @@ private fun getInstTheme(index: Int): InstColorTheme {
             headerBg = Color(0xFF134E4A),
             headerText = Color(0xFFFFFFFF),
             containerBorder = Color(0xFF14B8A6),
-            containerBg = Color(0xFFF0FDFA),
+            containerBg = Color.Transparent,
             courseBg = Color(0xFFCCFBF1),
             courseText = Color(0xFF115E59)
         )
@@ -316,9 +316,9 @@ fun ClientsScreen(
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 12.dp)
-                                        .border(1.5.dp, theme.containerBorder, RoundedCornerShape(10.dp)),
-                                    color = theme.containerBg,
+                                        .padding(start = 12.dp, top = 2.dp, bottom = 2.dp)
+                                        .border(1.dp, theme.containerBorder.copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
+                                    color = MaterialTheme.colorScheme.surface,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Card(
@@ -332,8 +332,8 @@ fun ClientsScreen(
                                                     longClickedClient = if (longClickedClient == client.id) null else client.id
                                                 }
                                             ),
-                                        colors = CardDefaults.cardColors(containerColor = theme.containerBg),
-                                        elevation = CardDefaults.cardElevation(1.dp)
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                        elevation = CardDefaults.cardElevation(2.dp)
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Row(
