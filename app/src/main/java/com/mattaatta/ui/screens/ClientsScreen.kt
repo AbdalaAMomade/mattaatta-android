@@ -254,62 +254,57 @@ fun ClientsScreen(
                     groupedClients.entries.forEachIndexed { instIndex, (inst, courseMap) ->
                         val theme = getInstTheme(instIndex)
 
-                        courseMap.forEach { (course, clientList) ->
-                            // Unified Sticky Header containing both Institution and Course stacked one below the other
-                            stickyHeader(key = "sticky_group_${inst}_$course") {
-                                Column(
+                        // 1. Sticky Institution Header (Rendered ONCE per institution)
+                        stickyHeader(key = "sticky_inst_$inst") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                                    .border(2.dp, theme.containerBorder, RoundedCornerShape(10.dp)),
+                                color = theme.headerBg,
+                                shape = RoundedCornerShape(10.dp),
+                                shadowElevation = 8.dp
+                            ) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 2.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    // 1. Institution Header
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .border(2.dp, theme.containerBorder, RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)),
-                                        color = theme.headerBg,
-                                        shape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp),
-                                        shadowElevation = 8.dp
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "🏛️ $inst",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 15.sp,
-                                                color = theme.headerText
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = "🏛️ $inst",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = theme.headerText
+                                    )
+                                }
+                            }
+                        }
 
-                                    // 2. Course Header directly below it
-                                    Surface(
+                        courseMap.forEach { (course, clientList) ->
+                            // 2. Sticky Course Header (Stacked below institution header per course)
+                            stickyHeader(key = "sticky_course_${inst}_$course") {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .border(1.5.dp, theme.containerBorder, RoundedCornerShape(8.dp)),
+                                    color = theme.courseBg,
+                                    shape = RoundedCornerShape(8.dp),
+                                    shadowElevation = 4.dp
+                                ) {
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 4.dp)
-                                            .border(1.5.dp, theme.containerBorder, RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)),
-                                        color = theme.courseBg,
-                                        shape = RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp),
-                                        shadowElevation = 4.dp
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "🎓 $course (${clientList.size})",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                color = theme.courseText
-                                            )
-                                        }
+                                        Text(
+                                            text = "🎓 $course (${clientList.size})",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = theme.courseText
+                                        )
                                     }
                                 }
                             }
