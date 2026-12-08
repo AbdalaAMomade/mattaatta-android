@@ -386,7 +386,7 @@ fun MessagesScreen(
 
                     hasScheduleMatch
                 }
-            }
+            }.sortedWith(compareBy(java.text.Collator.getInstance(Locale("pt", "PT"))) { it.name })
         }
 
         val criteriaChosen = chosenInsts.isNotEmpty() && chosenDisciplinesList.isNotEmpty()
