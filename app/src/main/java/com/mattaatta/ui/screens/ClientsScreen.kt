@@ -254,21 +254,21 @@ fun ClientsScreen(
                     groupedClients.entries.forEachIndexed { instIndex, (inst, courseMap) ->
                         val theme = getInstTheme(instIndex)
 
-                        // Sticky Institution Header (stays pinned at top while scrolling clients of this institution)
+                        // Sticky Institution Header
                         stickyHeader(key = "sticky_inst_$inst") {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 4.dp, bottom = 2.dp)
-                                    .border(2.dp, theme.containerBorder, RoundedCornerShape(8.dp)),
+                                    .border(2.dp, theme.containerBorder, RoundedCornerShape(12.dp)),
                                 color = theme.headerBg,
-                                shape = RoundedCornerShape(8.dp),
-                                shadowElevation = 4.dp
+                                shape = RoundedCornerShape(12.dp),
+                                shadowElevation = 6.dp
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -282,21 +282,21 @@ fun ClientsScreen(
                         }
 
                         courseMap.forEach { (course, clientList) ->
-                            // Sticky Course Header (stays pinned below institution header while scrolling clients of this course)
+                            // Sticky Course Header
                             stickyHeader(key = "sticky_course_${inst}_$course") {
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(start = 8.dp, top = 2.dp, bottom = 2.dp)
-                                        .border(1.5.dp, theme.containerBorder, RoundedCornerShape(6.dp)),
+                                        .border(1.5.dp, theme.containerBorder, RoundedCornerShape(8.dp)),
                                     color = theme.courseBg,
-                                    shape = RoundedCornerShape(6.dp),
-                                    shadowElevation = 2.dp
+                                    shape = RoundedCornerShape(8.dp),
+                                    shadowElevation = 3.dp
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
@@ -309,7 +309,7 @@ fun ClientsScreen(
                                 }
                             }
 
-                            // Client Cards belonging to this course & institution
+                            // Client Cards with institution border wrapping
                             items(clientList, key = { client -> "${inst}_${course}_${client.id}" }) { client ->
                                 val isExpanded = expandedCardId == client.id
 
@@ -317,7 +317,7 @@ fun ClientsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(start = 12.dp)
-                                        .border(1.5.dp, theme.containerBorder.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
+                                        .border(1.5.dp, theme.containerBorder, RoundedCornerShape(10.dp)),
                                     color = theme.containerBg,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
@@ -332,7 +332,8 @@ fun ClientsScreen(
                                                     longClickedClient = if (longClickedClient == client.id) null else client.id
                                                 }
                                             ),
-                                        elevation = CardDefaults.cardElevation(2.dp)
+                                        colors = CardDefaults.cardColors(containerColor = theme.containerBg),
+                                        elevation = CardDefaults.cardElevation(1.dp)
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Row(
