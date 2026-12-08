@@ -254,8 +254,8 @@ fun ClientsScreen(
                     groupedClients.entries.forEachIndexed { instIndex, (inst, courseMap) ->
                         val theme = getInstTheme(instIndex)
 
-                        // Sticky Institution Header
-                        stickyHeader(key = "sticky_inst_$inst") {
+                        // Institution Header (regular item, scrolls naturally)
+                        item(key = "inst_header_$inst") {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -282,8 +282,8 @@ fun ClientsScreen(
                         }
 
                         courseMap.forEach { (course, clientList) ->
-                            // Course Header (regular item scrolling under sticky institution header)
-                            item(key = "course_${inst}_$course") {
+                            // Sticky Course Header (stays pinned at top until all associated students finish)
+                            stickyHeader(key = "sticky_course_${inst}_$course") {
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
