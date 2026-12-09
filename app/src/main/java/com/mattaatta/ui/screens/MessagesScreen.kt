@@ -1008,10 +1008,10 @@ fun MessagesScreen(
                         timestamp = System.currentTimeMillis()
                     }
 
-                    val chosenRoutes = allRoutes.filter { selectedWizardRoutes[it] == true }.ifEmpty { listOf(Route.SIM) }
+                    val chosenRoutes = allRoutes.filter { selectedWizardRoutes[it] == true }.toSet().toList().ifEmpty { listOf(Route.SIM) }
                     val discStr = if (pendingDisciplinesText.isNotBlank()) pendingDisciplinesText else selectedDisciplinesMap.filter { it.value }.keys.joinToString(", ")
                     viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false, chosenRoutes)
-                    if (messageTextInputSecond.isNotBlank()) {
+                    if (selectedDisciplinesMap.filter { it.value }.keys.size == 2 && messageTextInputSecond.isNotBlank()) {
                         viewModel.createScheduledMessage(targetIds, messageTextInputSecond, timestamp + (delayMinutesInput.toLongOrNull() ?: 10L) * 60000L, chosenInsts, discStr, false, chosenRoutes)
                     }
 

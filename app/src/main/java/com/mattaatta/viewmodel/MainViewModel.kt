@@ -980,22 +980,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentTime = System.currentTimeMillis()
         val isFuture = scheduledTimestamp > currentTime && !forceNow
 
+        val uniqueRoutes = routes.distinct()
         if (isFuture) {
             val sched = ScheduledMessage(
                 id = UUID.randomUUID().toString(),
-                clientIds = clientIds,
+                clientIds = clientIds.distinct(),
                 text = text,
                 scheduledTimestamp = scheduledTimestamp,
                 institutions = institutions,
                 discipline = discipline,
                 status = "PENDING_SCHEDULE",
-                routes = routes
+                routes = uniqueRoutes
             )
             scheduledMessages = scheduledMessages + sched
             saveScheduledToPrefs()
         } else {
-            for (cid in clientIds) {
-                for (route in routes) {
+            for (cid in clientIds.distinct()) {
+                for (route in uniqueRoutes) {
                     sendMessage(cid, text, route)
                 }
             }
