@@ -20,7 +20,7 @@ import com.mattaatta.ui.theme.MattaattaTheme
 import com.mattaatta.viewmodel.MainViewModel
 import com.mattaatta.viewmodel.Screen
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("ComposableNaming")
 @Composable
 fun MattaattaApp(
     viewModel: MainViewModel,

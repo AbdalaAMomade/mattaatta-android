@@ -65,6 +65,10 @@ class MainActivity : AppCompatActivity() {
             val headsetConnected = isHeadsetConnected()
             viewModel.updateHeadsetConnection(headsetConnected)
 
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                showBiometricPrompt(viewModel)
+            }
+
             MattaattaApp(
                 viewModel = viewModel,
                 onAuthenticateClick = { showBiometricPrompt(viewModel) },
@@ -73,8 +77,6 @@ class MainActivity : AppCompatActivity() {
                 onSpeak = { text -> speak(text) }
             )
         }
-
-        showBiometricPrompt(null)
     }
 
     private fun checkPermissions() {

@@ -121,7 +121,8 @@ data class ScheduledMessage(
     val scheduledTimestamp: Long,
     val institutions: List<String>,
     val discipline: String,
-    val status: String = "PENDING"
+    val status: String = "PENDING",
+    val routes: List<Route> = listOf(Route.SIM)
 )
 
 data class PendingReg(

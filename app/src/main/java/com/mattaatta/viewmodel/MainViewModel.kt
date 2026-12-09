@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.mattaatta.KeyStoreBridge
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.mattaatta.model.Client
@@ -33,6 +34,7 @@ import com.mattaatta.storage.MessageEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.util.Date
@@ -845,6 +847,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendMessage(clientId: Int, text: String, route: Route) {
+        val msgId = UUID.randomUUID().toString()
         val isReceipt = text.startsWith("Comprovativo de Pagamento")
         if (isReceipt) {
             val existingReceipts = messages.filter { it.clientId == clientId && it.text.startsWith("Comprovativo de Pagamento") }
@@ -856,11 +859,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val msgId = UUID.randomUUID().toString()
+        val actualText = if (route == Route.DIRECT_ENCRYPTED) {
+            try {
+                val encryptedBytes = KeyStoreBridge.wrap(text.toByteArray(StandardCharsets.UTF_8))
+                if (encryptedBytes != null) {
+                    "[ENCRYPTED_AES_GCM:" + android.util.Base64.encodeToString(encryptedBytes, android.util.Base64.NO_WRAP) + "]"
+                } else {
+                    "[ENCRYPTED:FAILED] $text"
+                }
+            } catch (e: Exception) {
+                "[ENCRYPTED:ERROR] $text"
+            }
+        } else {
+            text
+        }
+
         val msg = Message(
             id = msgId,
             clientId = clientId,
-            text = text,
+            text = actualText,
             sentByOperator = true,
             timestamp = System.currentTimeMillis(),
             route = route,
@@ -875,7 +892,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val client = clients.find { it.id == clientId }
             val phoneNum = client?.phones?.firstOrNull()?.number
             if (!phoneNum.isNullOrBlank()) {
-                val success = sendSmsReal(phoneNum, text)
+                val success = sendSmsReal(phoneNum, actualText)
                 if (success) {
                     val deliveredMsg = msg.copy(delivered = true)
                     messages = messages.map { if (it.id == msgId) deliveredMsg else it }
@@ -971,7 +988,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 scheduledTimestamp = scheduledTimestamp,
                 institutions = institutions,
                 discipline = discipline,
-                status = "PENDING_SCHEDULE"
+                status = "PENDING_SCHEDULE",
+                routes = routes
             )
             scheduledMessages = scheduledMessages + sched
             saveScheduledToPrefs()
@@ -986,11 +1004,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendScheduledNow(scheduledId: String) {
         val sched = scheduledMessages.find { it.id == scheduledId } ?: return
+        val routesToUse = sched.routes.ifEmpty { listOf(Route.SIM) }
         for (cid in sched.clientIds) {
-            val client = clients.find { it.id == cid }
-            val phoneInside = client?.phones?.firstOrNull()?.encrypted ?: true
-            val route = if (phoneInside) Route.DIRECT_ENCRYPTED else if (twilioConfigured) Route.TWILIO else Route.APP_DIRETO
-            sendMessage(cid, sched.text, route)
+            for (route in routesToUse) {
+                sendMessage(cid, sched.text, route)
+            }
         }
         scheduledMessages = scheduledMessages.filter { it.id != scheduledId }
         saveScheduledToPrefs()

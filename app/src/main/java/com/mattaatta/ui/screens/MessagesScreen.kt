@@ -1,6 +1,7 @@
 package com.mattaatta.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.mattaatta.model.Client
 import com.mattaatta.model.Phone
 import com.mattaatta.model.Route
@@ -81,20 +85,20 @@ fun MessagesScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showCreateWizard by remember { mutableStateOf(false) }
 
-    val allRoutes = remember { listOf(Route.SIM, Route.APP_DIRETO, Route.DIRECT_ENCRYPTED, Route.TWILIO, Route.VONAGE, Route.MESSAGE_BIRD) }
+    val allRoutes = remember { listOf(Route.SIM, Route.APP_DIRETO, Route.DIRECT_ENCRYPTED, Route.TWILIO) }
     val routeLabels = remember {
         mapOf(
-            Route.SIM to "Cartão SIM (SMS)",
-            Route.APP_DIRETO to "App Direto",
-            Route.DIRECT_ENCRYPTED to "Criptografada",
-            Route.TWILIO to "Twilio (Gateway)",
-            Route.VONAGE to "Vonage (Gateway)",
-            Route.MESSAGE_BIRD to "MessageBird (Gateway)"
+            Route.SIM to "SIM",
+            Route.APP_DIRETO to "App",
+            Route.DIRECT_ENCRYPTED to "Criptografar",
+            Route.TWILIO to "Gateway"
         )
     }
     val selectedWizardRoutes = remember { mutableStateMapOf<Route, Boolean>() }
-    LaunchedEffect(Unit) {
-        allRoutes.forEach { r -> selectedWizardRoutes[r] = viewModel.favoriteRoutes.contains(r) }
+    LaunchedEffect(showCreateWizard) {
+        if (showCreateWizard) {
+            allRoutes.forEach { r -> selectedWizardRoutes[r] = (r == Route.SIM) }
+        }
     }
 
     val selectedInstitutions = remember { mutableStateMapOf<String, Boolean>() }
@@ -411,17 +415,18 @@ fun MessagesScreen(
         // Check if 2 disciplines have coincident date/time schedule
         val isCoincidentSchedule = chosenOptsList.size == 2 && chosenOptsList[0].schedule == chosenOptsList[1].schedule && chosenOptsList[0].schedule.isNotBlank()
 
-        // Enable send button
+        // Enable send button only if routes are selected as well
         val messageFilled = if (chosenOptsList.size == 2 && isCoincidentSchedule) {
             messageTextInput.isNotBlank() || messageTextInputSecond.isNotBlank()
-        } else if (chosenOptsList.size == 2) {
+        } else if (chosenDisciplinesList.size == 2) {
             messageTextInput.isNotBlank() && messageTextInputSecond.isNotBlank()
         } else {
             messageTextInput.isNotBlank()
         }
-        val canSend = criteriaChosen && selectedCount > 0 && messageFilled
+        val anyRouteSelected = selectedWizardRoutes.values.any { it }
+        val canSend = criteriaChosen && selectedCount > 0 && messageFilled && anyRouteSelected
 
-        AlertDialog(
+        Dialog(
             onDismissRequest = {
                 viewModel.saveMessageDraft(
                     selectedInstitutions.toMap(),
@@ -432,103 +437,63 @@ fun MessagesScreen(
                     dateTimeInput
                 )
                 showCreateWizard = false
-            },
-            title = { Text("Criar Nova Mensagem", maxLines = 1, fontSize = 16.sp) },
-            text = {
+            }
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 640.dp)
+                    .wrapContentHeight()
+                    .padding(4.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
                 Column(
                     modifier = Modifier
-                        .heightIn(max = 400.dp)
-                        .verticalScroll(rememberScrollState())
-                        .imePadding(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .fillMaxWidth()
+                        .wrapContentHeight()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val totalInsts = viewModel.configuredInstitutions.size
-                    Text("Instituições ($totalInsts):", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 85.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            .padding(4.dp)
-                    ) {
-                        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            items(viewModel.configuredInstitutions) { inst ->
-                                val isSelected = selectedInstitutions[inst] == true
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(26.dp)
-                                        .clickable {
-                                            selectedInstitutions[inst] = !isSelected
-                                            if (selectedInstitutions[inst] == false) {
-                                                val instCourses = viewModel.institutionCourses[inst] ?: emptyList()
-                                                val instDiscs = instCourses.flatMap { c -> viewModel.getDisciplinesForCourse(inst, c) }
-                                                instDiscs.forEach { d -> selectedDisciplinesMap.remove(d) }
-                                            }
-                                        },
-                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                    shape = MaterialTheme.shapes.small
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(inst, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                                        Box(modifier = Modifier.scale(0.55f)) {
-                                            Checkbox(checked = isSelected, onCheckedChange = { checked ->
-                                                selectedInstitutions[inst] = checked
-                                                if (!checked) {
-                                                    val instCourses = viewModel.institutionCourses[inst] ?: emptyList()
-                                                    val instDiscs = instCourses.flatMap { c -> viewModel.getDisciplinesForCourse(inst, c) }
-                                                    instDiscs.forEach { d -> selectedDisciplinesMap.remove(d) }
-                                                }
-                                            })
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    Text("Criar Nova Mensagem", fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
-                    // Disciplines Selection with Checkboxes & Dynamic Height (up to 2 disciplines with same date and time allowed)
-                    Text("Disciplinas (Até 2 com mesma data e hora):", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    val discContainerMaxHeight = when (availableDiscOptions.size) {
-                        0 -> 36.dp
-                        1 -> 34.dp
-                        2 -> 64.dp
-                        else -> 96.dp
-                    }
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = discContainerMaxHeight)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            .padding(4.dp)
+                            .heightIn(max = 440.dp)
+                            .verticalScroll(rememberScrollState())
+                            .imePadding(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (availableDiscOptions.isEmpty()) {
-                            Text("Selecione instituições primeiro.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
+                        val totalInsts = viewModel.configuredInstitutions.size
+                        Text("Instituições ($totalInsts):", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 85.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                .padding(4.dp)
+                        ) {
                             LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                items(availableDiscOptions) { opt ->
-                                    val isChecked = selectedDisciplinesMap[opt.optionKey] == true
-                                    val discSchedule = opt.schedule
-
-                                    val canToggle = isChecked || (chosenOptsList.size < 2 && (chosenOptsList.isEmpty() || run {
-                                        val firstOpt = chosenOptsList.first()
-                                        val isDifferentDiscAndCourse = firstOpt.disc != opt.disc && firstOpt.course != opt.course
-                                        firstOpt.schedule == opt.schedule && !isDifferentDiscAndCourse
-                                    }))
-
+                                items(viewModel.configuredInstitutions) { inst ->
+                                    val isSelected = selectedInstitutions[inst] == true
                                     Surface(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(28.dp)
-                                            .clickable {
-                                                if (!isChecked && !canToggle) return@clickable
-                                                selectedDisciplinesMap[opt.optionKey] = !isChecked
-                                            },
-                                        color = if (isChecked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                            .height(26.dp)
+                                            .combinedClickable(
+                                                onLongClick = {
+                                                    selectedInstitutions[inst] = !isSelected
+                                                    if (selectedInstitutions[inst] == false) {
+                                                        val instCourses = viewModel.institutionCourses[inst] ?: emptyList()
+                                                        val instDiscs = instCourses.flatMap { c -> viewModel.getDisciplinesForCourse(inst, c) }
+                                                        instDiscs.forEach { d -> selectedDisciplinesMap.remove(d) }
+                                                    }
+                                                },
+                                                onClick = { }
+                                            ),
+                                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                                         shape = MaterialTheme.shapes.small
                                     ) {
                                         Row(
@@ -536,303 +501,374 @@ fun MessagesScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("${opt.disc} ($discSchedule)", fontSize = 10.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                            Text(inst, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
                                             Box(modifier = Modifier.scale(0.55f)) {
-                                                Checkbox(
-                                                    checked = isChecked,
-                                                    onCheckedChange = { checked ->
-                                                        if (checked && !canToggle) return@Checkbox
-                                                        selectedDisciplinesMap[opt.optionKey] = checked
-                                                    }
-                                                )
+                                                Checkbox(checked = isSelected, onCheckedChange = { })
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Destinatários (Shown ONLY when discipline is selected, with warning icon reflected if client has warning signal)
-                    if (criteriaChosen) {
-                        Text("Destinatários ($selectedCount/${compatibleClients.size}):", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        // Disciplines Selection with Checkboxes & Dynamic Height (up to 2 disciplines with same date and time allowed)
+                        Text("Disciplinas (Até 2 com mesma data e hora):", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        val discContainerMaxHeight = when (availableDiscOptions.size) {
+                            0 -> 36.dp
+                            1 -> 34.dp
+                            2 -> 64.dp
+                            else -> 96.dp
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 75.dp)
+                                .heightIn(max = discContainerMaxHeight)
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                                .padding(2.dp)
+                                .padding(4.dp)
                         ) {
-                            LazyColumn(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                itemsIndexed(compatibleClients) { index, client ->
-                                    val isSelected = clientSelectionState[client.id] ?: true
-                                    val hasWarning = client.phones.isEmpty() || client.institutions.isEmpty() || client.courses.isEmpty() || client.name.contains("⚠️")
-                                    val warningPrefix = if (hasWarning) "⚠️ " else ""
+                            if (availableDiscOptions.isEmpty()) {
+                                Text("Selecione instituições primeiro.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    items(availableDiscOptions) { opt ->
+                                        val isChecked = selectedDisciplinesMap[opt.optionKey] == true
+                                        val discSchedule = opt.schedule
 
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth().height(26.dp).clickable { clientSelectionState[client.id] = !isSelected },
-                                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface
-                                    ) {
-                                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("$warningPrefix${client.name}", fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                                            Box(modifier = Modifier.scale(0.5f)) {
-                                                Checkbox(checked = isSelected, onCheckedChange = { clientSelectionState[client.id] = it })
+                                        val canToggle = isChecked || (chosenOptsList.size < 2 && (chosenOptsList.isEmpty() || run {
+                                            val firstOpt = chosenOptsList.first()
+                                            val isDifferentDiscAndCourse = firstOpt.disc != opt.disc && firstOpt.course != opt.course
+                                            firstOpt.schedule == opt.schedule && !isDifferentDiscAndCourse
+                                        }))
+
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(28.dp)
+                                                .combinedClickable(
+                                                    onLongClick = {
+                                                        if (!isChecked && !canToggle) return@combinedClickable
+                                                        selectedDisciplinesMap[opt.optionKey] = !isChecked
+                                                    },
+                                                    onClick = { }
+                                                ),
+                                            color = if (isChecked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                            shape = MaterialTheme.shapes.small
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text("${opt.disc} ($discSchedule)", fontSize = 10.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                                Box(modifier = Modifier.scale(0.55f)) {
+                                                    Checkbox(
+                                                        checked = isChecked,
+                                                        onCheckedChange = { }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Dynamic Message Fields (Initial compact height, expanding dynamically up to 4 lines of text ~72dp, scrollable beyond)
-                    if (chosenDisciplinesList.size == 1) {
-                        val discName = chosenDisciplinesList.first().uppercase()
-                        Text(
-                            text = "Texto da Mensagem de $discName",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 28.dp, max = 88.dp)
-                                .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)),
-                            color = Color(0xFF222222),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Box(modifier = Modifier.padding(6.dp)) {
-                                BasicTextField(
-                                    value = messageTextInput,
-                                    onValueChange = { messageTextInput = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .verticalScroll(rememberScrollState()),
-                                    cursorBrush = SolidColor(Color.White),
-                                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${messageTextInput.length} carateres",
-                            fontSize = 9.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.End
-                        )
-                    } else if (chosenDisciplinesList.size == 2) {
-                        val disc1 = chosenDisciplinesList[0]
-                        val disc2 = chosenDisciplinesList[1]
-                        val color1 = Color(0xFF1565C0) // Blue
-                        val color2 = Color(0xFF7B1FA2) // Purple
-                        val boxBg = Color(0xFF222222)
+                        // Destinatários (Shown ONLY when discipline is selected, with warning icon reflected if client has warning signal)
+                        if (criteriaChosen) {
+                            Text("Destinatários ($selectedCount/${compatibleClients.size}):", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 75.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .padding(2.dp)
+                            ) {
+                                LazyColumn(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    itemsIndexed(compatibleClients) { index, client ->
+                                        val isSelected = clientSelectionState[client.id] ?: true
+                                        val hasWarning = client.phones.isEmpty() || client.institutions.isEmpty() || client.courses.isEmpty() || client.name.contains("⚠️")
+                                        val warningPrefix = if (hasWarning) "⚠️ " else ""
 
-                        Text(
-                            text = "Texto da Mensagem de ${disc1.uppercase()}",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = color1
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 28.dp, max = 88.dp)
-                                .border(2.dp, color1, RoundedCornerShape(8.dp)),
-                            color = boxBg,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Box(modifier = Modifier.padding(6.dp)) {
-                                BasicTextField(
-                                    value = messageTextInput,
-                                    onValueChange = { messageTextInput = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .verticalScroll(rememberScrollState()),
-                                    cursorBrush = SolidColor(Color.White),
-                                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${messageTextInput.length} carateres",
-                            fontSize = 9.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.End
-                        )
-
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Texto da Mensagem de ${disc2.uppercase()}",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = color2
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 28.dp, max = 88.dp)
-                                .border(2.dp, color2, RoundedCornerShape(8.dp)),
-                            color = boxBg,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Box(modifier = Modifier.padding(6.dp)) {
-                                BasicTextField(
-                                    value = messageTextInputSecond,
-                                    onValueChange = { messageTextInputSecond = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .verticalScroll(rememberScrollState()),
-                                    cursorBrush = SolidColor(Color.White),
-                                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${messageTextInputSecond.length} carateres",
-                            fontSize = 9.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.End
-                        )
-                    } else {
-                        Text("Texto da Mensagem:", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 28.dp, max = 88.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
-                            color = Color(0xFF222222),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Box(modifier = Modifier.padding(6.dp)) {
-                                BasicTextField(
-                                    value = messageTextInput,
-                                    onValueChange = { messageTextInput = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .verticalScroll(rememberScrollState()),
-                                    cursorBrush = SolidColor(Color.White),
-                                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${messageTextInput.length} carateres",
-                            fontSize = 9.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.End
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("Rotas de Envio (Favoritas / Múltiplas):", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 90.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            .padding(2.dp)
-                    ) {
-                        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            items(allRoutes) { route ->
-                                val isChecked = selectedWizardRoutes[route] == true
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(26.dp)
-                                        .clickable { selectedWizardRoutes[route] = !isChecked },
-                                    color = if (isChecked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(routeLabels[route] ?: route.name, fontSize = 11.sp)
-                                        Box(modifier = Modifier.scale(0.5f)) {
-                                            Checkbox(
-                                                checked = isChecked,
-                                                onCheckedChange = { checked -> selectedWizardRoutes[route] = checked }
-                                            )
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(26.dp)
+                                                .combinedClickable(
+                                                    onLongClick = { clientSelectionState[client.id] = !isSelected },
+                                                    onClick = { }
+                                                ),
+                                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface
+                                        ) {
+                                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("$warningPrefix${client.name}", fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                                Box(modifier = Modifier.scale(0.55f)) {
+                                                    Checkbox(checked = isSelected, onCheckedChange = { })
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-            },
-            confirmButton = {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = {
-                       selectedInstitutions.clear()
-                            selectedDisciplinesMap.clear()
-                            clientSelectionState.clear()
-                            messageTextInput = ""
-                            messageTextInputSecond = ""
-                            showCreateWizard = false
-                        },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
-                    ) {
-                        Text("Cancelar", maxLines = 1, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
-                    }
 
-                    TextButton(
-                        onClick = {
-                            viewModel.saveMessageDraft(
-                                selectedInstitutions.toMap(),
-                                selectedDisciplinesMap.toMap(),
-                                clientSelectionState.toMap(),
-                                messageTextInput,
-                                messageTextInputSecond,
-                                dateTimeInput
+                        // Dynamic Message Fields (Vivid highlighted colors, expanding dynamically up to 5 lines ~108dp)
+                        if (chosenDisciplinesList.size == 1) {
+                            val discName = chosenDisciplinesList.first().uppercase()
+                            val vividPrimary = Color(0xFF2979FF) // Vivid Bright Blue
+                            Text(
+                                text = "Texto da Mensagem de $discName",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = vividPrimary
                             )
-                            showCreateWizard = false
-                        },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
-                    ) {
-                        Text("Voltar", maxLines = 1, fontSize = 11.sp)
-                    }
-
-                    Button(
-                        onClick = {
-                            if (canSend) {
-                                val targetClients = compatibleClients.filter { clientSelectionState[it.id] != false }
-                                pendingTargetClientIds = targetClients.map { it.id }
-                                pendingDisciplinesText = chosenOptsList.map { it.disc }.distinct().joinToString(", ")
-                                val clientWithoutPhone = targetClients.find { it.phones.isEmpty() }
-
-                                if (clientWithoutPhone != null) {
-                                    missingPhoneClientPrompt = clientWithoutPhone
-                                    showCreateWizard = false
-                                } else if (chosenDisciplinesList.size == 2) {
-                                    showTwoDisciplineSendOptions = true
-                                } else {
-                                    showSendConfirmation = true
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 36.dp, max = 108.dp)
+                                    .border(3.dp, vividPrimary, RoundedCornerShape(8.dp)),
+                                color = Color(0xFF222222),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Box(modifier = Modifier.padding(6.dp)) {
+                                    BasicTextField(
+                                        value = messageTextInput,
+                                        onValueChange = { messageTextInput = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState()),
+                                        cursorBrush = SolidColor(Color.White),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
+                                    )
                                 }
                             }
-                        },
-                        enabled = canSend,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                            Text(
+                                text = "${messageTextInput.length} carateres",
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.End
+                            )
+                        } else if (chosenDisciplinesList.size == 2) {
+                            val disc1 = chosenDisciplinesList[0]
+                            val disc2 = chosenDisciplinesList[1]
+                            val color1 = Color(0xFF2979FF) // Vivid Bright Blue
+                            val color2 = Color(0xFFD500F9) // Vivid Electric Purple/Magenta
+                            val boxBg = Color(0xFF222222)
+
+                            Text(
+                                text = "Texto da Mensagem de ${disc1.uppercase()}",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = color1
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 36.dp, max = 108.dp)
+                                    .border(3.dp, color1, RoundedCornerShape(8.dp)),
+                                color = boxBg,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Box(modifier = Modifier.padding(6.dp)) {
+                                    BasicTextField(
+                                        value = messageTextInput,
+                                        onValueChange = { messageTextInput = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState()),
+                                        cursorBrush = SolidColor(Color.White),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${messageTextInput.length} carateres",
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.End
+                            )
+
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Texto da Mensagem de ${disc2.uppercase()}",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = color2
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 36.dp, max = 108.dp)
+                                    .border(3.dp, color2, RoundedCornerShape(8.dp)),
+                                color = boxBg,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Box(modifier = Modifier.padding(6.dp)) {
+                                    BasicTextField(
+                                        value = messageTextInputSecond,
+                                        onValueChange = { messageTextInputSecond = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState()),
+                                        cursorBrush = SolidColor(Color.White),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${messageTextInputSecond.length} carateres",
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.End
+                            )
+                        } else {
+                            Text("Texto da Mensagem:", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 36.dp, max = 108.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
+                                color = Color(0xFF222222),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Box(modifier = Modifier.padding(6.dp)) {
+                                    BasicTextField(
+                                        value = messageTextInput,
+                                        onValueChange = { messageTextInput = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState()),
+                                        cursorBrush = SolidColor(Color.White),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${messageTextInput.length} carateres",
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.End
+                            )
+                        }
+                    }
+
+                    // Always visible single horizontal line of routes with subtle vertical dividers (exact scale 0.55f as Institutions)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Enviar", maxLines = 1, fontSize = 11.sp)
+                        allRoutes.forEachIndexed { index, route ->
+                            val isChecked = selectedWizardRoutes[route] == true
+                            Row(
+                                modifier = Modifier
+                                    .combinedClickable(
+                                        onLongClick = { selectedWizardRoutes[route] = !isChecked },
+                                        onClick = { }
+                                    )
+                                    .padding(horizontal = 1.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy((-3).dp)
+                            ) {
+                                Box(modifier = Modifier.scale(0.55f)) {
+                                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = routeLabels[route] ?: route.name,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            if (index < allRoutes.size - 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(14.dp)
+                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                )
+                            }
+                        }
+                    }
+
+                    // Action buttons row (Cancel, Back, Send)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                selectedInstitutions.clear()
+                                selectedDisciplinesMap.clear()
+                                clientSelectionState.clear()
+                                messageTextInput = ""
+                                messageTextInputSecond = ""
+                                showCreateWizard = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                        ) {
+                            Text("Cancelar", maxLines = 1, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                        }
+
+                        TextButton(
+                            onClick = {
+                                viewModel.saveMessageDraft(
+                                    selectedInstitutions.toMap(),
+                                    selectedDisciplinesMap.toMap(),
+                                    clientSelectionState.toMap(),
+                                    messageTextInput,
+                                    messageTextInputSecond,
+                                    dateTimeInput
+                                )
+                                showCreateWizard = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                        ) {
+                            Text("Voltar", maxLines = 1, fontSize = 11.sp)
+                        }
+
+                        Button(
+                            onClick = {
+                                if (canSend) {
+                                    val targetClients = compatibleClients.filter { clientSelectionState[it.id] != false }
+                                    pendingTargetClientIds = targetClients.map { it.id }
+                                    pendingDisciplinesText = chosenOptsList.map { it.disc }.distinct().joinToString(", ")
+                                    val clientWithoutPhone = targetClients.find { it.phones.isEmpty() }
+
+                                    if (clientWithoutPhone != null) {
+                                        missingPhoneClientPrompt = clientWithoutPhone
+                                        showCreateWizard = false
+                                    } else if (chosenDisciplinesList.size == 2) {
+                                        showTwoDisciplineSendOptions = true
+                                    } else {
+                                        showSendConfirmation = true
+                                    }
+                                }
+                            },
+                            enabled = canSend,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                        ) {
+                            Text("Enviar", maxLines = 1, fontSize = 11.sp)
+                        }
                     }
                 }
-            },
-            dismissButton = {}
-        )
+            }
+        }
     }
 
     // Two-Discipline Send Options Dialog (Radio Buttons)
