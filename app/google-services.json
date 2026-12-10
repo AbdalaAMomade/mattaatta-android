@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "556888927278",
+    "firebase_url": "https://mattaatta-app-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "mattaatta-app",
+    "storage_bucket": "mattaatta-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:556888927278:android:8a4f09b33b126d3bfd83bf",
+        "android_client_info": {
+          "package_name": "com.gestor.mensagens"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCKdqRLxkVfAH2w2jLupXGJHflGWgIb3Og"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

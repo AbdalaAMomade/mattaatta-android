@@ -48,6 +48,9 @@ fun SettingsScreen(
     var emailInput by remember { mutableStateOf("") }
     var passInput by remember { mutableStateOf("") }
     var loginError by remember { mutableStateOf(false) }
+    var authMessage by remember { mutableStateOf<String?>(null) }
+    var isFirebaseExpanded by remember { mutableStateOf(false) }
+    var isFirebaseEditable by remember { mutableStateOf(false) }
 
     var newInstInput by remember { mutableStateOf("") }
 
@@ -114,194 +117,303 @@ fun SettingsScreen(
                 }
             }
 
-            item {
-                LaunchedEffect(Unit) {
-                    viewModel.refreshSims()
-                }
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Configuração de Cartão SIM para Envio de SMS", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("Selecione o cartão SIM a utilizar para enviar os comprovativos e mensagens via SIM:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-                        val sims = viewModel.availableSims
-                        if (sims.isEmpty()) {
-                            Text("Nenhum SIM detetado ou permissões pendentes.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
-                            Button(onClick = { viewModel.refreshSims() }, modifier = Modifier.height(32.dp)) {
-                                Text("Atualizar SIMs", fontSize = 11.sp)
-                            }
-                        } else {
-                            sims.forEach { sim ->
-                                val isSelected = viewModel.selectedSimSubscriptionId == sim.subscriptionId
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(32.dp)
-                                        .clickable { viewModel.updateSelectedSimSubscriptionId(sim.subscriptionId) },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("${sim.displayName} (${sim.carrierName.ifBlank { "Slot ${sim.slotIndex + 1}" }})", fontSize = 12.sp)
-                                    RadioButton(
-                                        selected = isSelected,
-                                        onClick = { viewModel.updateSelectedSimSubscriptionId(sim.subscriptionId) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Definições Gerais e Ocultação", fontWeight = FontWeight.Bold, maxLines = 1)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Ocultar informação financeira (Asteriscos)", fontSize = 12.sp)
-                            Switch(
-                                checked = viewModel.maskFinancialInfo,
-                                onCheckedChange = { viewModel.toggleMaskFinancialInfo() }
-                            )
-                        }
-
-                        Text("Lembrete de Clientes Sem Telemóvel (Dias):", fontSize = 12.sp)
-                        var daysInput by remember { mutableStateOf(viewModel.missingPhoneReminderDays.toString()) }
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = daysInput,
-                                onValueChange = { daysInput = it },
-                                singleLine = true,
-                                modifier = Modifier.width(80.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Button(onClick = {
-                                val d = daysInput.toIntOrNull() ?: 3
-                                viewModel.updateMissingPhoneReminderDays(d)
-                            }) {
-                                Text("Salvar")
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("Backup & Recuperação (Google Drive)", fontWeight = FontWeight.Bold, maxLines = 1)
-                        var backupJsonOutput by remember { mutableStateOf("") }
-                        var restoreJsonInput by remember { mutableStateOf("") }
-
-                        Button(
-                            onClick = { backupJsonOutput = viewModel.exportDatabaseToJson() },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Fazer Backup (Exportar Base de Dados)")
-                        }
-
-                        if (backupJsonOutput.isNotEmpty()) {
-                            OutlinedTextField(
-                                value = backupJsonOutput,
-                                onValueChange = {},
-                                readOnly = true,
-                                modifier = Modifier.fillMaxWidth().height(100.dp),
-                                textStyle = LocalTextStyle.current.copy(fontSize = 10.sp)
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = restoreJsonInput,
-                            onValueChange = { restoreJsonInput = it },
-                            label = { Text("Colar JSON de Backup para Restaurar") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = {
-                                if (restoreJsonInput.isNotBlank()) {
-                                    viewModel.importDatabaseFromJson(restoreJsonInput)
-                                    restoreJsonInput = ""
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = restoreJsonInput.isNotBlank()
-                        ) {
-                            Text("Restaurar Backup")
-                        }
-                    }
-                }
-            }
-
-            if (!viewModel.isManagerMode) {
+            if (!viewModel.isOperatorMode) {
+                // ================= CLIENT SETTINGS =================
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Credenciais de Gestor (Firebase / Operador)", fontWeight = FontWeight.Bold, maxLines = 1)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(36.dp)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp),
-                                contentAlignment = Alignment.CenterStart
+                            Text("Configurações de Leitura do Cliente (TTS)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                if (emailInput.isEmpty()) {
-                                    Text("Email do Operador", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                                }
-                                BasicTextField(
-                                    value = emailInput,
-                                    onValueChange = { emailInput = it },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true,
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text("Ler mensagens enviadas pela Rota App (Só com Auricular)", fontSize = 12.sp)
+                                Switch(
+                                    checked = viewModel.clientReadAppRoute,
+                                    onCheckedChange = { viewModel.updateClientReadAppRoute(it) }
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(36.dp)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp),
-                                contentAlignment = Alignment.CenterStart
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                if (passInput.isEmpty()) {
-                                    Text("Senha do Operador", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                                }
-                                BasicTextField(
-                                    value = passInput,
-                                    onValueChange = { passInput = it },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text("Ler mensagens Encriptadas (Decifradas)", fontSize = 12.sp)
+                                Switch(
+                                    checked = viewModel.clientReadEncryptedRoute,
+                                    onCheckedChange = { viewModel.updateClientReadEncryptedRoute(it) }
                                 )
                             }
-                            if (loginError) {
-                                LaunchedEffect(loginError) {
-                                    delay(3000L)
-                                    loginError = false
-                                }
-                                Text("Credenciais incorretas! Permanece em Modo Cliente.", color = MaterialTheme.colorScheme.error, maxLines = 1)
-                            }
-                            Button(
-                                onClick = {
-                                    val success = viewModel.login(emailInput, passInput)
-                                    if (success) {
-                                        loginError = false
-                                        emailInput = ""
-                                        passInput = ""
-                                    } else {
-                                        loginError = true
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Repetições da Leitura: ${viewModel.clientReadRepetitions}", fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Button(
+                                        onClick = {
+                                            val current: Int = viewModel.clientReadRepetitions
+                                            if (current > 1) viewModel.updateClientReadRepetitions(current - 1)
+                                        },
+                                        modifier = Modifier.size(32.dp),
+                                        contentPadding = PaddingValues(0.dp)
+                                    ) {
+                                        Text("-")
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Entrar como Gestor", maxLines = 1)
+                                    Text("${viewModel.clientReadRepetitions}", fontWeight = FontWeight.Bold)
+                                    Button(
+                                        onClick = {
+                                            val current: Int = viewModel.clientReadRepetitions
+                                            if (current < 10) viewModel.updateClientReadRepetitions(current + 1)
+                                        },
+                                        modifier = Modifier.size(32.dp),
+                                        contentPadding = PaddingValues(0.dp)
+                                    ) {
+                                        Text("+")
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
+
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Emparelhamento por QR Code", fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("ID do Operador Vinculado: ${viewModel.linkedOperatorId}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(
+                                onClick = onScanQrClick,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
+                            ) {
+                                Text("Ler QR Code de Emparelhamento", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                if (!viewModel.isManagerMode) {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Entrar como Gestor / Operador", fontWeight = FontWeight.Bold, maxLines = 1)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(36.dp)
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (emailInput.isEmpty()) {
+                                        Text("Email do Operador", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                                    }
+                                    BasicTextField(
+                                        value = emailInput,
+                                        onValueChange = { emailInput = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(36.dp)
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (passInput.isEmpty()) {
+                                        Text("Senha do Operador", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                                    }
+                                    BasicTextField(
+                                        value = passInput,
+                                        onValueChange = { passInput = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                    )
+                                }
+                                if (loginError) {
+                                    LaunchedEffect(loginError) {
+                                        delay(3000L)
+                                        loginError = false
+                                    }
+                                    Text("Credenciais incorretas! Permanece em Modo Cliente.", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                                }
+                                val msg = authMessage
+                                if (msg != null) {
+                                    Text(msg, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            val success = viewModel.login(emailInput, passInput)
+                                            if (success) {
+                                                loginError = false
+                                                authMessage = "Login efetuado com sucesso!"
+                                                emailInput = ""
+                                                passInput = ""
+                                            } else {
+                                                loginError = true
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Entrar", maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (emailInput.isNotBlank() && passInput.isNotBlank()) {
+                                                viewModel.registerOperator(emailInput, passInput) { success, err ->
+                                                    if (success) {
+                                                        authMessage = "Operador registado com sucesso!"
+                                                        emailInput = ""
+                                                        passInput = ""
+                                                    } else {
+                                                        authMessage = "Erro: ${err ?: "Falha no registo"}"
+                                                    }
+                                                }
+                                            } else {
+                                                authMessage = "Preencha email e senha para registar."
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Registar", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // ================= OPERATOR SETTINGS =================
+                item {
+                    LaunchedEffect(Unit) {
+                        viewModel.refreshSims()
+                    }
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Configuração de Cartão SIM para Envio de SMS", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Selecione o cartão SIM a utilizar para enviar os comprovativos e mensagens via SIM:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                            val sims = viewModel.availableSims
+                            if (sims.isEmpty()) {
+                                Text("Nenhum SIM detetado ou permissões pendentes.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                                Button(onClick = { viewModel.refreshSims() }, modifier = Modifier.height(32.dp)) {
+                                    Text("Atualizar SIMs", fontSize = 11.sp)
+                                }
+                            } else {
+                                sims.forEach { sim ->
+                                    val isSelected = viewModel.selectedSimSubscriptionId == sim.subscriptionId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(32.dp)
+                                            .clickable { viewModel.updateSelectedSimSubscriptionId(sim.subscriptionId) },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("${sim.displayName} (${sim.carrierName.ifBlank { "Slot ${sim.slotIndex + 1}" }})", fontSize = 12.sp)
+                                        RadioButton(
+                                            selected = isSelected,
+                                            onClick = { viewModel.updateSelectedSimSubscriptionId(sim.subscriptionId) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Definições Gerais e Ocultação", fontWeight = FontWeight.Bold, maxLines = 1)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Ocultar informação financeira (Asteriscos)", fontSize = 12.sp)
+                                Switch(
+                                    checked = viewModel.maskFinancialInfo,
+                                    onCheckedChange = { viewModel.toggleMaskFinancialInfo() }
+                                )
+                            }
+
+                            Text("Lembrete de Clientes Sem Telemóvel (Dias):", fontSize = 12.sp)
+                            var daysInput by remember { mutableStateOf(viewModel.missingPhoneReminderDays.toString()) }
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = daysInput,
+                                    onValueChange = { daysInput = it },
+                                    singleLine = true,
+                                    modifier = Modifier.width(80.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(onClick = {
+                                    val d = daysInput.toIntOrNull() ?: 3
+                                    viewModel.updateMissingPhoneReminderDays(d)
+                                }) {
+                                    Text("Salvar")
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Backup & Recuperação (Google Drive)", fontWeight = FontWeight.Bold, maxLines = 1)
+                            var backupJsonOutput by remember { mutableStateOf("") }
+                            var restoreJsonInput by remember { mutableStateOf("") }
+
+                            Button(
+                                onClick = { backupJsonOutput = viewModel.exportDatabaseToJson() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Fazer Backup (Exportar Base de Dados)")
+                            }
+
+                            if (backupJsonOutput.isNotEmpty()) {
+                                OutlinedTextField(
+                                    value = backupJsonOutput,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    modifier = Modifier.fillMaxWidth().height(100.dp),
+                                    textStyle = LocalTextStyle.current.copy(fontSize = 10.sp)
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = restoreJsonInput,
+                                onValueChange = { restoreJsonInput = it },
+                                label = { Text("Colar JSON de Backup para Restaurar") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    if (restoreJsonInput.isNotBlank()) {
+                                        viewModel.importDatabaseFromJson(restoreJsonInput)
+                                        restoreJsonInput = ""
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = restoreJsonInput.isNotBlank()
+                            ) {
+                                Text("Restaurar Backup")
+                            }
+                        }
+                    }
+                }
 
             item {
                 Text("Gestão de Instituições, Cursos e Disciplinas", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -586,99 +698,136 @@ fun SettingsScreen(
 }
 
             item {
-                Text("Configuração Firebase & Operador", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, maxLines = 1)
-                Spacer(modifier = Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (url.isEmpty()) {
-                        Text("URL da Base de Dados (Firebase)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                    }
-                    BasicTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                    )
-                }
-            }
-
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (apiKey.isEmpty()) {
-                        Text("Web API Key", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                    }
-                    BasicTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                    )
-                }
-            }
-
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (projectId.isEmpty()) {
-                        Text("ID do Projeto", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                    }
-                    BasicTextField(
-                        value = projectId,
-                        onValueChange = { projectId = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                    )
-                }
-            }
-
-            item {
-                Row(
+                Card(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                 ) {
-                    Text("Serviço de Envio de Mensagens (Twilio) Configurado", fontSize = 13.sp, maxLines = 1)
-                    Switch(
-                        checked = viewModel.twilioConfigured,
-                        onCheckedChange = { viewModel.updateTwilioConfigured(it) }
-                    )
-                }
-            }
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = { isFirebaseExpanded = !isFirebaseExpanded },
+                                    onLongClick = {
+                                        isFirebaseEditable = !isFirebaseEditable
+                                        viewModel.addLog(if (isFirebaseEditable) "🔓 Edição de Firebase desbloqueada" else "🔒 Edição de Firebase bloqueada")
+                                    }
+                                ),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Configuração Firebase & Operador", fontSize = 16.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(
+                                    if (isFirebaseEditable) "🔓 Modo de Edição Ativo (Long-click para bloquear)" else "🔒 Bloqueado (Mantenha premido para editar)",
+                                    fontSize = 11.sp,
+                                    color = if (isFirebaseEditable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = if (isFirebaseExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Expandir/Colapsar"
+                            )
+                        }
 
-            item {
-                Button(
-                    onClick = {
-                        viewModel.updateFirebaseConfig(url, apiKey, projectId, "", "")
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Guardar Configuração", maxLines = 1)
+                        if (isFirebaseExpanded) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (url.isEmpty()) {
+                                    Text("URL da Base de Dados (Firebase)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                                }
+                                BasicTextField(
+                                    value = url,
+                                    onValueChange = { if (isFirebaseEditable) url = it },
+                                    enabled = isFirebaseEditable,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (apiKey.isEmpty()) {
+                                    Text("Web API Key", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                                }
+                                BasicTextField(
+                                    value = apiKey,
+                                    onValueChange = { if (isFirebaseEditable) apiKey = it },
+                                    enabled = isFirebaseEditable,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (projectId.isEmpty()) {
+                                    Text("ID do Projeto", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                                }
+                                BasicTextField(
+                                    value = projectId,
+                                    onValueChange = { if (isFirebaseEditable) projectId = it },
+                                    enabled = isFirebaseEditable,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Serviço de Envio de Mensagens (Twilio) Configurado", fontSize = 12.sp, maxLines = 1)
+                                Switch(
+                                    checked = viewModel.twilioConfigured,
+                                    onCheckedChange = { if (isFirebaseEditable) viewModel.updateTwilioConfigured(it) },
+                                    enabled = isFirebaseEditable
+                                )
+                            }
+
+                            if (isFirebaseEditable) {
+                                Button(
+                                    onClick = {
+                                        viewModel.updateFirebaseConfig(url, apiKey, projectId, "", "")
+                                        isFirebaseEditable = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Guardar Configuração", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -694,6 +843,7 @@ fun SettingsScreen(
             }
         }
     }
+}
 
     // Import course dialog (named "Importar curso", multiselection with checkmarks, bottom buttons: fechar, importar)
     showImportDialogForInst?.let { targetInst ->

@@ -159,3 +159,12 @@ data class SimInfo(
     val carrierName: String,
     val slotIndex: Int
 )
+
+data class OperatorUser(
+    val uid: String = "",
+    val email: String = "",
+    val isSuperOperator: Boolean = false,
+    val authorized: Boolean = false,
+    val active: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+)

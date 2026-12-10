@@ -174,6 +174,10 @@ class MainActivity : AppCompatActivity() {
             .addOnSuccessListener { code ->
                 val raw = code.rawValue ?: ""
                 Log.i(TAG, "QR scanned: $raw")
+                if (raw.length > 0) {
+                    viewModelRef?.linkOperator(raw)
+                    speak("Dispositivo vinculado com sucesso")
+                }
             }
             .addOnFailureListener { e ->
                 Log.e(TAG, "QR scan failed", e)

@@ -142,10 +142,11 @@ private fun getInstTheme(index: Int): InstColorTheme {
 @Composable
 fun ClientsScreen(
     viewModel: MainViewModel,
-    onScanQrClick: () -> Unit
+    onScanQrClick: () -> Unit,
+    onSpeak: (String) -> Unit = {}
 ) {
     if (!viewModel.isOperatorMode) {
-        ClientSelfProfileView(viewModel)
+        ClientSelfProfileView(viewModel, onSpeak)
         return
     }
 
@@ -1848,7 +1849,10 @@ fun ClientsScreen(
 }
 
 @Composable
-fun ClientSelfProfileView(viewModel: MainViewModel) {
+fun ClientSelfProfileView(
+    viewModel: MainViewModel,
+    onSpeak: (String) -> Unit = {}
+) {
     val myClient = viewModel.clients.firstOrNull()
 
     Column(
@@ -1872,8 +1876,37 @@ fun ClientSelfProfileView(viewModel: MainViewModel) {
             val myMessages = viewModel.messages.filter { it.clientId == myClient.id }
             LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(myMessages) { msg ->
+                    val routeVal = msg.route
+                    val isEncrypted = routeVal == Route.DIRECT_ENCRYPTED
+                    val decryptedText = if (isEncrypted) viewModel.decryptMessageText(msg.text) else msg.text
+                    val canRead = viewModel.shouldReadMessage(routeVal)
+
                     Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(10.dp)) { Text(msg.text, fontSize = 13.sp) }
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("Rota: $routeVal ${if (isEncrypted) "🔐 (Encriptada)" else ""}", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                            Text(decryptedText, fontSize = 13.sp)
+
+                            if (canRead) {
+                                Button(
+                                    onClick = {
+                                        var count = 0
+                                        val rep = viewModel.clientReadRepetitions
+                                        while (count < rep) {
+                                            onSpeak(decryptedText)
+                                            count++
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                                ) {
+                                    Text("Ouvir Mensagem (${viewModel.clientReadRepetitions}x)", fontSize = 12.sp)
+                                }
+                            } else if (routeVal == Route.APP_DIRETO && !viewModel.headsetConnected) {
+                                Text("🎧 Conecte um auricular para ouvir esta mensagem.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }

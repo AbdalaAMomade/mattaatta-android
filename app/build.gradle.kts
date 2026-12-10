@@ -5,6 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.0"
     id("com.google.devtools.ksp")
+    id("com.google.gms.google-services")
 }
 
 // Release signing: read from keystore.properties (local, never committed) or
@@ -100,4 +101,15 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     // Leitura de QR pelo Google Play services: sem permissão de câmara.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+
+    // WorkManager for background scheduled messages
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // EncryptedSharedPreferences for secure storage
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // Firebase BoM & Services
+    implementation(platform("com.google.firebase:firebase-bom:33.3.0"))
+    implementation("com.google.firebase:firebase-auth-ktx")
+    implementation("com.google.firebase:firebase-firestore-ktx")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
 }

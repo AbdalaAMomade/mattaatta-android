@@ -112,7 +112,7 @@ fun MattaattaApp(
             ) { padding ->
                 Box(modifier = Modifier.padding(padding)) {
                     when (viewModel.currentScreen) {
-                        Screen.CLIENTS -> ClientsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick)
+                        Screen.CLIENTS -> ClientsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick, onSpeak = onSpeak)
                         Screen.MESSAGES -> MessagesScreen(viewModel = viewModel)
                         Screen.GALLERY -> GalleryScreen(viewModel = viewModel, onPickMediaClick = onPickMediaClick)
                         Screen.REPORTS -> ReportsScreen(viewModel = viewModel)

@@ -28,6 +28,7 @@ import com.mattaatta.model.Route
 import com.mattaatta.model.formatCurrency
 import com.mattaatta.model.ScheduledMessage
 import com.mattaatta.model.SimInfo
+import com.mattaatta.model.OperatorUser
 import com.mattaatta.storage.AppDatabase
 import com.mattaatta.storage.ClientEntity
 import com.mattaatta.storage.MessageEntity
@@ -54,8 +55,187 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getDatabase(application)
     private val clientDao = db.clientDao()
     private val messageDao = db.messageDao()
+    private val clientRepository = com.mattaatta.repository.ClientRepository(db)
+    private val messageRepository = com.mattaatta.repository.MessageRepository(db)
     private val prefs = application.getSharedPreferences("mattaatta_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
+
+    var currentOperatorEmail by mutableStateOf<String?>(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email)
+        private set
+
+    var linkedOperatorId by mutableStateOf<String>(prefs.getString("linked_operator_id", "default_operator") ?: "default_operator")
+        private set
+
+    var superOperatorEmail by mutableStateOf(prefs.getString("super_operator_email", "super@mattaatta.com") ?: "super@mattaatta.com")
+        private set
+
+    var isSuperOperator by mutableStateOf(currentOperatorEmail?.equals(superOperatorEmail, true) == true)
+        private set
+
+    var operatorsList by mutableStateOf<List<OperatorUser>>(emptyList())
+        private set
+
+    fun updateSuperOperatorEmail(email: String) {
+        if (email.isNotBlank()) {
+            superOperatorEmail = email
+            prefs.edit().putString("super_operator_email", email).apply()
+            isSuperOperator = currentOperatorEmail?.equals(email, true) == true
+        }
+    }
+
+    fun linkOperator(opId: String) {
+        linkedOperatorId = opId
+        prefs.edit().putString("linked_operator_id", opId).apply()
+        addLog("🔗 Dispositivo vinculado ao operador/instituição: $opId")
+    }
+
+    fun registerOperator(email: String, pass: String, onResult: (Boolean, String?) -> Unit) {
+        val auth = com.google.firebase.auth.FirebaseAuth.getInstance()
+        val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+
+        auth.createUserWithEmailAndPassword(email, pass)
+            .addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    val uid = auth.currentUser?.uid ?: System.currentTimeMillis().toString()
+                    val isSuper = email.lowercase() == superOperatorEmail.lowercase()
+                    val opUser = OperatorUser(
+                        uid = uid,
+                        email = email,
+                        isSuperOperator = isSuper,
+                        authorized = isSuper,
+                        active = true,
+                        createdAt = System.currentTimeMillis()
+                    )
+
+                    val map = mapOf(
+                        "uid" to opUser.uid,
+                        "email" to opUser.email,
+                        "isSuperOperator" to opUser.isSuperOperator,
+                        "authorized" to opUser.authorized,
+                        "active" to opUser.active,
+                        "createdAt" to opUser.createdAt
+                    )
+
+                    firestore.collection("operators").document(uid).set(map)
+                        .addOnSuccessListener {
+                            if (isSuper) {
+                                currentOperatorEmail = email
+                                isSuperOperator = true
+                                isManagerMode = true
+                                fetchOperatorsList()
+                                onResult(true, "Super-Operador registado com sucesso!")
+                            } else {
+                                auth.signOut()
+                                onResult(true, "Conta criada! Aguarda autorização do Super-Operador.")
+                            }
+                        }
+                        .addOnFailureListener { e ->
+                            onResult(false, e.message)
+                        }
+                } else {
+                    onResult(false, task.exception?.message)
+                }
+            }
+    }
+
+    fun loginOperator(email: String, pass: String, onResult: (Boolean, String?) -> Unit) {
+        val auth = com.google.firebase.auth.FirebaseAuth.getInstance()
+        val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+
+        auth.signInWithEmailAndPassword(email, pass)
+            .addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    val uid = auth.currentUser?.uid ?: ""
+                    firestore.collection("operators").document(uid).get()
+                        .addOnSuccessListener { doc ->
+                            val isSuper = email.lowercase() == superOperatorEmail.lowercase() || doc.getBoolean("isSuperOperator") == true
+                            val authorized = doc.getBoolean("authorized") ?: isSuper
+                            val active = doc.getBoolean("active") ?: true
+
+                            if (!active) {
+                                auth.signOut()
+                                onResult(false, "Esta conta de operador foi desativada pelo Super-Operador.")
+                            } else if (!authorized) {
+                                auth.signOut()
+                                onResult(false, "A sua conta aguarda autorização do Super-Operador.")
+                            } else {
+                                currentOperatorEmail = email
+                                isSuperOperator = isSuper
+                                isManagerMode = true
+                                addLog("Login efetuado como Operador: $email (${if (isSuper) "Super-Operador" else "Operador"})")
+                                fetchOperatorsList()
+                                onResult(true, "Sessão iniciada com sucesso.")
+                            }
+                        }
+                        .addOnFailureListener {
+                            currentOperatorEmail = email
+                            isSuperOperator = email.lowercase() == superOperatorEmail.lowercase()
+                            isManagerMode = true
+                            onResult(true, "Sessão iniciada.")
+                        }
+                } else {
+                    onResult(false, task.exception?.message)
+                }
+            }
+    }
+
+    fun fetchOperatorsList() {
+        val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        firestore.collection("operators").get()
+            .addOnSuccessListener { snapshot ->
+                val list = snapshot.documents.mapNotNull { doc ->
+                    val uid = doc.getString("uid") ?: doc.id
+                    val email = doc.getString("email") ?: ""
+                    val isSuper = doc.getBoolean("isSuperOperator") ?: false
+                    val authorized = doc.getBoolean("authorized") ?: false
+                    val active = doc.getBoolean("active") ?: true
+                    val createdAt = doc.getLong("createdAt") ?: 0L
+                    OperatorUser(uid, email, isSuper, authorized, active, createdAt)
+                }
+                operatorsList = list
+            }
+            .addOnFailureListener { e ->
+                Log.e("MainViewModel", "Failed to fetch operators list", e)
+            }
+    }
+
+    fun authorizeOperator(opUid: String) {
+        val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        firestore.collection("operators").document(opUid)
+            .update("authorized", true, "active", true)
+            .addOnSuccessListener {
+                addLog("Operador $opUid autorizado pelo Super-Operador.")
+                fetchOperatorsList()
+            }
+    }
+
+    fun deactivateOperator(opUid: String) {
+        val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        firestore.collection("operators").document(opUid)
+            .update("active", false)
+            .addOnSuccessListener {
+                addLog("Operador $opUid desativado pelo Super-Operador.")
+                fetchOperatorsList()
+            }
+    }
+
+    fun deleteOperator(opUid: String) {
+        val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        firestore.collection("operators").document(opUid).delete()
+            .addOnSuccessListener {
+                addLog("Operador $opUid removido pelo Super-Operador.")
+                fetchOperatorsList()
+            }
+    }
+
+    fun deleteGlobalClient(opUid: String, clientId: Int) {
+        val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        firestore.collection("operators").document(opUid).collection("clients").document(clientId.toString()).delete()
+            .addOnSuccessListener {
+                addLog("Cliente $clientId (Operador $opUid) removido globalmente pelo Super-Operador.")
+                deleteClient(clientId)
+            }
+    }
 
     private fun saveDraftsToPrefs() {
         try {
@@ -131,6 +311,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshSims() {
         val context = getApplication<Application>()
         availableSims = getAvailableSims(context)
+    }
+
+    var clientReadAppRoute by mutableStateOf(prefs.getBoolean("client_read_app_route", true))
+        private set
+
+    var clientReadEncryptedRoute by mutableStateOf(prefs.getBoolean("client_read_encrypted_route", true))
+        private set
+
+    var clientReadRepetitions by mutableStateOf(prefs.getInt("client_read_repetitions", 1))
+        private set
+
+    fun updateClientReadAppRoute(enabled: Boolean) {
+        clientReadAppRoute = enabled
+        prefs.edit().putBoolean("client_read_app_route", enabled).apply()
+    }
+
+    fun updateClientReadEncryptedRoute(enabled: Boolean) {
+        clientReadEncryptedRoute = enabled
+        prefs.edit().putBoolean("client_read_encrypted_route", enabled).apply()
+    }
+
+    fun updateClientReadRepetitions(count: Int) {
+        clientReadRepetitions = if (count < 1) 1 else if (count > 10) 10 else count
+        prefs.edit().putInt("client_read_repetitions", clientReadRepetitions).apply()
+    }
+
+    fun shouldReadMessage(route: Route): Boolean {
+        return when (route) {
+            Route.APP_DIRETO -> clientReadAppRoute && headsetConnected
+            Route.DIRECT_ENCRYPTED -> clientReadEncryptedRoute
+            else -> false
+        }
+    }
+
+    fun decryptMessageText(msgText: String): String {
+        return if (msgText.startsWith("[ENCRYPTED_AES_GCM:") && msgText.endsWith("]")) {
+            try {
+                val base64Str = msgText.substring(19, msgText.length - 1)
+                val decodedBytes = android.util.Base64.decode(base64Str, android.util.Base64.NO_WRAP)
+                val decryptedBytes = KeyStoreBridge.unwrap(decodedBytes)
+                if (decryptedBytes != null) {
+                    String(decryptedBytes, 0, decryptedBytes.size, java.nio.charset.StandardCharsets.UTF_8)
+                } else {
+                    "[Erro ao decifrar mensagem]"
+                }
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to decrypt message", e)
+                "[Erro de cifra]"
+            }
+        } else {
+            msgText
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -211,13 +443,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addLog("Ocultação de informação financeira alterada para: $maskFinancialInfo")
     }
 
-    var firebaseUrl by mutableStateOf("")
+    var firebaseUrl by mutableStateOf(prefs.getString("firebase_url", "https://mattaatta-app-default-rtdb.europe-west1.firebasedatabase.app") ?: "https://mattaatta-app-default-rtdb.europe-west1.firebasedatabase.app")
         private set
 
-    var firebaseApiKey by mutableStateOf("")
+    var firebaseApiKey by mutableStateOf(prefs.getString("firebase_api_key", "AIzaSyCKdqRLxkVfAH2w2jLupXGJHflGWgIb3Og") ?: "AIzaSyCKdqRLxkVfAH2w2jLupXGJHflGWgIb3Og")
         private set
 
-    var firebaseProjectId by mutableStateOf("")
+    var firebaseProjectId by mutableStateOf(prefs.getString("firebase_project_id", "mattaatta-app") ?: "mattaatta-app")
         private set
 
     var twilioConfigured by mutableStateOf(false)
@@ -561,7 +793,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val seed = getSeedClients()
         clients = seed
         viewModelScope.launch(Dispatchers.IO) {
-            clientDao.insertAll(seed.map { ClientEntity.fromDomain(it) })
+            clientRepository.insertAll(seed)
         }
         addLog("Base de dados restaurada com os 10 clientes seed padrão.")
     }
@@ -573,14 +805,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadData() {
         viewModelScope.launch(Dispatchers.IO) {
-            val dbClients = clientDao.getAllClients().map { it.toDomain() }
-            val dbMessages = messageDao.getAllMessages().map { it.toDomain() }.sortedByDescending { it.timestamp }
+            val dbClients = clientRepository.getAllClients()
+            val dbMessages = messageRepository.getAllMessages().sortedByDescending { it.timestamp }
             val savedDrafts = loadDraftsFromPrefs()
             val savedScheduled = loadScheduledFromPrefs()
 
             if (dbClients.size < 10) {
                 val defaultClients = getSeedClients()
-                clientDao.insertAll(defaultClients.map { ClientEntity.fromDomain(it) })
+                clientRepository.insertAll(defaultClients)
                 withContext(Dispatchers.Main) {
                     clients = defaultClients
                 }
@@ -589,7 +821,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     clients = dbClients
                 }
             }
-
             withContext(Dispatchers.Main) {
                 messages = dbMessages
                 messageDrafts = savedDrafts
@@ -623,7 +854,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isManagerMode = false
     }
 
+    var headsetConnected by mutableStateOf(false)
+        private set
+
     fun updateHeadsetConnection(connected: Boolean) {
+        headsetConnected = connected
         clients = clients.map { it.copy(earphoneConnected = connected) }
     }
 
@@ -761,7 +996,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         clients = clients + client
         addLog("Novo cliente adicionado: ${client.name} (Instituições: ${client.institutions.joinToString(", ")})")
         viewModelScope.launch(Dispatchers.IO) {
-            clientDao.insertClient(ClientEntity.fromDomain(client))
+            clientRepository.insertClient(client)
         }
     }
 
@@ -769,7 +1004,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         clients = clients.map { if (it.id == updated.id) updated else it }
         addLog("Dados do cliente atualizados: ${updated.name} (Total: ${String.format("%.2f MT", updated.amountDue)}, Pago: ${String.format("%.2f MT", updated.totalPaid)})")
         viewModelScope.launch(Dispatchers.IO) {
-            clientDao.insertClient(ClientEntity.fromDomain(updated))
+            clientRepository.insertClient(updated)
         }
     }
 
@@ -778,7 +1013,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         clients = clients.filter { it.id != clientId }
         client?.let { addLog("Cliente eliminado: ${it.name}") }
         viewModelScope.launch(Dispatchers.IO) {
-            clientDao.deleteClient(clientId)
+            clientRepository.deleteClient(clientId)
         }
     }
 
@@ -854,7 +1089,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             existingReceipts.forEach { oldMsg ->
                 messages = messages.filter { it.id != oldMsg.id }
                 viewModelScope.launch(Dispatchers.IO) {
-                    messageDao.deleteMessage(oldMsg.id)
+                    messageRepository.deleteMessage(oldMsg.id)
                 }
             }
         }
@@ -885,7 +1120,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         messages = listOf(msg) + messages
         viewModelScope.launch(Dispatchers.IO) {
-            messageDao.insertMessage(MessageEntity.fromDomain(msg))
+            messageRepository.insertMessage(msg)
         }
 
         if (route == Route.SIM || route == Route.APP_DIRETO || route == Route.DIRECT_ENCRYPTED || route == Route.TWILIO) {
@@ -897,7 +1132,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val deliveredMsg = msg.copy(delivered = true)
                     messages = messages.map { if (it.id == msgId) deliveredMsg else it }
                     viewModelScope.launch(Dispatchers.IO) {
-                        messageDao.insertMessage(MessageEntity.fromDomain(deliveredMsg))
+                        messageRepository.insertMessage(deliveredMsg)
                     }
                 }
             } else {
@@ -907,7 +1142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val deliveredMsg = msg.copy(delivered = true)
             messages = messages.map { if (it.id == msgId) deliveredMsg else it }
             viewModelScope.launch(Dispatchers.IO) {
-                messageDao.insertMessage(MessageEntity.fromDomain(deliveredMsg))
+                messageRepository.insertMessage(deliveredMsg)
             }
         }
     }
@@ -961,7 +1196,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteMessage(msgId: String) {
         messages = messages.filter { it.id != msgId }
         viewModelScope.launch(Dispatchers.IO) {
-            messageDao.deleteMessage(msgId)
+            messageRepository.deleteMessage(msgId)
         }
     }
 
@@ -1102,10 +1337,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateFirebaseConfig(url: String, apiKey: String, projectId: String, email: String, pass: String) {
-        firebaseUrl = url
-        firebaseApiKey = apiKey
-        firebaseProjectId = projectId
+        firebaseUrl = if (url.isNotBlank()) url else "https://mattaatta-app-default-rtdb.europe-west1.firebasedatabase.app"
+        firebaseApiKey = if (apiKey.isNotBlank()) apiKey else "AIzaSyCKdqRLxkVfAH2w2jLupXGJHflGWgIb3Og"
+        firebaseProjectId = if (projectId.isNotBlank()) projectId else "mattaatta-app"
+        prefs.edit()
+            .putString("firebase_url", firebaseUrl)
+            .putString("firebase_api_key", firebaseApiKey)
+            .putString("firebase_project_id", firebaseProjectId)
+            .apply()
         if (email.isNotBlank()) operatorEmail = email
         if (pass.isNotBlank()) operatorPassword = pass
+        addLog("Configuração do Firebase atualizada para o projeto $firebaseProjectId")
     }
 }
