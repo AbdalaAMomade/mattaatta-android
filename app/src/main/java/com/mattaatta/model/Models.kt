@@ -1,10 +1,22 @@
 package com.mattaatta.model
 
+import java.security.SecureRandom
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+
+private val clientIdRandom = SecureRandom()
+
+fun generateUniqueClientId(existingIds: Collection<Int>): Int {
+    val existing = existingIds.toSet()
+    repeat(100) {
+        val candidate = 100_000 + clientIdRandom.nextInt(Int.MAX_VALUE - 100_000)
+        if (candidate !in existing) return candidate
+    }
+    return (existing.maxOrNull() ?: 100_000) + 1
+}
 
 fun formatCurrency(amount: Double, masked: Boolean = false): String {
     if (masked) return "*** MT"
@@ -13,6 +25,37 @@ fun formatCurrency(amount: Double, masked: Boolean = false): String {
         decimalSeparator = ','
     })
     return "${formatter.format(amount)} MT"
+}
+
+fun maskOperatorLabel(label: String): String {
+    val trimmed = label.trim()
+    if (trimmed.isEmpty()) return ""
+
+    fun maskPart(part: String): String = when {
+        part.isEmpty() -> ""
+        part.length == 1 -> "*"
+        part.length == 2 -> "${part[0]}*"
+        part.length <= 4 -> "${part[0]}${"*".repeat(part.length - 2)}${part.last()}"
+        else -> "${part.take(2)}${"*".repeat(part.length - 3)}${part.last()}"
+    }
+
+    val atIndex = trimmed.indexOf('@')
+    if (atIndex > 0 && atIndex < trimmed.lastIndex) {
+        val local = trimmed.substring(0, atIndex)
+        val domain = trimmed.substring(atIndex + 1)
+        val dotIndex = domain.lastIndexOf('.')
+        val maskedDomain = if (dotIndex > 0) {
+            val domainName = domain.substring(0, dotIndex)
+            val tld = domain.substring(dotIndex)
+            val maskedName = if (domainName.length == 1) "*" else "${domainName[0]}${"*".repeat(domainName.length - 1)}"
+            "$maskedName$tld"
+        } else {
+            maskPart(domain)
+        }
+        return "${maskPart(local)}@$maskedDomain"
+    }
+
+    return trimmed.split(Regex("\\s+")).joinToString(" ") { word -> maskPart(word) }
 }
 
 fun formatClientExamDateText(effectiveDate: LocalDate?): String {
@@ -89,15 +132,64 @@ data class Client(
     val earphoneConnected: Boolean,
     val galleryConsent: Boolean,
     val courses: List<String> = emptyList(),
+    val courseKeys: List<String> = emptyList(),
     val payments: List<PaymentInstallment> = emptyList(),
     val link: ClientLink? = null,
-    val pendingInvite: PendingInvite? = null
+    val pendingInvite: PendingInvite? = null,
+    val blocked: Boolean = false,
+    val pairingSmsCode: String = ""
 ) {
     val totalPaid: Double get() = if (payments.isNotEmpty()) payments.sumOf { it.amount } else amountPaid
     fun anyEncrypted(): Boolean = phones.any { it.encrypted }
     fun outstanding(): Double = maxOf(0.0, amountDue - totalPaid)
     fun isPaid(): Boolean = outstanding() <= 0.001
     fun daysUntilExam(): Long = ChronoUnit.DAYS.between(LocalDate.now(), examDate)
+
+    /**
+     * Devolve apenas os cursos associados a [institution].
+     * Usa [courseKeys] ("Instituição::Curso") quando disponível; para clientes antigos sem
+     * [courseKeys], cruza [courses] com [institutionCourses].
+     */
+    fun coursesForInstitution(
+        institution: String,
+        institutionCourses: Map<String, List<String>>
+    ): List<String> {
+        if (courseKeys.isNotEmpty()) {
+            val prefix = "$institution::"
+            return courseKeys
+                .filter { it.startsWith(prefix) }
+                .map { it.removePrefix(prefix) }
+                .distinct()
+        }
+        val validForInst = institutionCourses[institution] ?: emptyList()
+        return courses.filter { validForInst.contains(it) }.distinct()
+    }
+
+    /**
+     * Verdadeiro se alguma das universidades associadas não tiver nenhum curso associado.
+     */
+    fun hasInstitutionWithoutCourse(institutionCourses: Map<String, List<String>>): Boolean {
+        if (institutions.isEmpty()) return true
+        return institutions.any { inst -> coursesForInstitution(inst, institutionCourses).isEmpty() }
+    }
+
+    /**
+     * Devolve apenas as disciplinas deste cliente que pertencem ao par ([institution], [course]).
+     */
+    fun disciplinesForCourse(
+        institution: String,
+        course: String,
+        institutionCourseDisciplines: Map<String, List<String>>
+    ): List<String> {
+        if (course.isBlank() || course == NO_COURSE_LABEL) return emptyList()
+        val courseDiscs = institutionCourseDisciplines["$institution::$course"] ?: emptyList()
+        return disciplines.filter { d -> courseDiscs.any { it.equals(d, ignoreCase = true) } }.distinct()
+    }
+
+    companion object {
+        const val NO_COURSE_LABEL = "Sem curso"
+        const val MAX_ENCRYPTED_PHONES = 2
+    }
 }
 
 enum class Route {
@@ -122,7 +214,8 @@ data class ScheduledMessage(
     val institutions: List<String>,
     val discipline: String,
     val status: String = "PENDING",
-    val routes: List<Route> = listOf(Route.SIM)
+    val routes: List<Route> = listOf(Route.SIM),
+    val encrypted: Boolean = false
 )
 
 data class PendingReg(
@@ -162,9 +255,20 @@ data class SimInfo(
 
 data class OperatorUser(
     val uid: String = "",
+    val name: String = "",
     val email: String = "",
     val isSuperOperator: Boolean = false,
     val authorized: Boolean = false,
     val active: Boolean = true,
     val createdAt: Long = System.currentTimeMillis()
+)
+
+data class ResendMessageRequest(
+    val originalMessageId: String,
+    val clientId: Int,
+    val text: String,
+    val routes: List<Route>,
+    val targetPhones: List<String> = emptyList(),
+    val sendToAllPhones: Boolean = true,
+    val encrypt: Boolean = false
 )

@@ -31,10 +31,6 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "0.2.0"
-        ndk {
-            // O .so Rust é fornecido em src/main/jniLibs/arm64-v8a/
-            abiFilters += listOf("arm64-v8a")
-        }
     }
 
     signingConfigs {
@@ -101,6 +97,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     // Leitura de QR pelo Google Play services: sem permissão de câmara.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    implementation("com.google.zxing:core:3.5.2")
 
     // WorkManager for background scheduled messages
     implementation("androidx.work:work-runtime-ktx:2.9.1")
@@ -112,4 +109,6 @@ dependencies {
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("com.google.firebase:firebase-firestore-ktx")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
+
+    testImplementation("junit:junit:4.13.2")
 }

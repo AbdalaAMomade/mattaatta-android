@@ -1,5 +1,8 @@
 package com.mattaatta.ui.screens
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,17 +12,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mattaatta.crypto.QrCodeGenerator
 import com.mattaatta.model.Route
 import com.mattaatta.model.formatCurrency
 import com.mattaatta.viewmodel.MainViewModel
@@ -56,7 +65,7 @@ fun ClientDetailScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { viewModel.navigateTo(Screen.CLIENTS) }) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Voltar")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(text = client.name, fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -80,6 +89,83 @@ fun ClientDetailScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Auricular Conectado: ${if (client.earphoneConnected) "Sim" else "Não (Necessário para ler mensagens)"}", color = if (client.earphoneConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            val clipboard = LocalClipboardManager.current
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Emparelhamento E2EE (Canal Seguro)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                    val link = client.link
+                    val pending = client.pendingInvite?.takeIf { it.expiresMs > System.currentTimeMillis() }
+                    val statusMsg = viewModel.pairingStatusMessage
+                    if (!statusMsg.isNullOrBlank()) {
+                        Text(
+                            text = statusMsg,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (viewModel.isGeneratingPairing) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("A gerar código QR...", fontSize = 11.sp)
+                        }
+                    } else if (link != null) {
+                        Text("Ligado • Código de Verificação (SAS): ${link.sas}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { viewModel.startClientPairingInvite(client.id) }) {
+                                Text("Novo Convite", fontSize = 11.sp)
+                            }
+                            TextButton(onClick = { viewModel.unlinkClientDevice(client.id) }) {
+                                Text("Desvincular", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    } else if (pending != null) {
+                        Text("Leia este QR Code no telemóvel do cliente (expira em 10 min):", fontSize = 11.sp)
+                        val qrBitmap = remember(pending.code) { generateQrImageBitmap(pending.code) }
+                        if (qrBitmap != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(Color.White, RoundedCornerShape(12.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    Image(
+                                        bitmap = qrBitmap,
+                                        contentDescription = "QR Code de Emparelhamento",
+                                        modifier = Modifier.size(180.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(pending.code, fontSize = 10.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { clipboard.setText(AnnotatedString(pending.code)) }) {
+                                Text("Copiar Código", fontSize = 11.sp)
+                            }
+                            TextButton(onClick = { viewModel.unlinkClientDevice(client.id) }) {
+                                Text("Cancelar", fontSize = 11.sp)
+                            }
+                        }
+                    } else {
+                        Text("Cliente ainda não emparelhado para mensagens E2EE.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { viewModel.startClientPairingInvite(client.id) }) {
+                            Text("Gerar Código de Emparelhamento", fontSize = 12.sp)
+                        }
+                    }
                 }
             }
 
@@ -166,7 +252,7 @@ fun ClientDetailScreen(
                     },
                     colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Icon(Icons.Default.Send, contentDescription = "Enviar", tint = MaterialTheme.colorScheme.onPrimary)
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar", tint = MaterialTheme.colorScheme.onPrimary)
                 }
             }
         }
@@ -241,5 +327,27 @@ fun ClientDetailScreen(
                 }
             }
         )
+    }
+}
+
+private fun generateQrImageBitmap(content: String, sizePx: Int = 512): ImageBitmap? {
+    return try {
+        val qr = QrCodeGenerator.encode(content) ?: return null
+        val scale = maxOf(1, sizePx / qr.size)
+        val dim = qr.size * scale
+        val bmp = Bitmap.createBitmap(dim, dim, Bitmap.Config.RGB_565)
+        for (y in 0 until qr.size) {
+            for (x in 0 until qr.size) {
+                val color = if (qr.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+                for (dy in 0 until scale) {
+                    for (dx in 0 until scale) {
+                        bmp.setPixel(x * scale + dx, y * scale + dy, color)
+                    }
+                }
+            }
+        }
+        bmp.asImageBitmap()
+    } catch (_: Exception) {
+        null
     }
 }

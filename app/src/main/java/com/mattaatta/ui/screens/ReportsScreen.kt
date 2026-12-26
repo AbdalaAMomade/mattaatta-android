@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,6 +45,11 @@ fun ReportsScreen(
     val gatewayMessagesCount = messages.size - simMessagesCount
 
     val sdf = SimpleDateFormat("dd-MM-yyyy HH:mm:ss", Locale.getDefault())
+
+    if (!viewModel.isOperatorMode) {
+        ClientSelfReportView(viewModel = viewModel)
+        return
+    }
 
     Scaffold { padding ->
         Column(
@@ -287,3 +293,92 @@ fun ReportsScreen(
         }
     }
 }
+
+@Composable
+fun ClientSelfReportView(viewModel: MainViewModel) {
+    val client: com.mattaatta.model.Client? = if (viewModel.clientLinked && viewModel.selectedClientId != null) {
+        viewModel.clients.find { it.id == viewModel.selectedClientId }
+    } else null
+
+    val currentClient = viewModel.pairedClientProfile ?: client
+    val isPaired = viewModel.clientLink != null || (viewModel.clientLinked && currentClient != null)
+    if (!isPaired || currentClient == null) {
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("⏳ Dispositivo Não Emparelhado", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "Esta aplicação ainda não está emparelhada com um operador ou nenhum cliente foi atribuído a este dispositivo.",
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("📊 Meu Relatório Pessoal", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("Cliente: ${currentClient.name}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Ano/Curso: ${currentClient.year}", fontSize = 12.sp)
+                }
+            }
+
+            // Financial Summary
+            if (!viewModel.hideFinancialInfoInClientApp) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("💰 Resumo Financeiro", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                        val formatVal: (Double) -> String = { valVal ->
+                            if (viewModel.maskFinancialInfo) "*,** MT" else "${String.format(Locale.getDefault(), "%.2f", valVal)} MT"
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Montante Total:", fontSize = 12.sp)
+                            Text(formatVal(currentClient.amountDue), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Montante Pago:", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                            Text(formatVal(currentClient.totalPaid), fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Saldo em Dívida:", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                            Text(formatVal(currentClient.outstanding()), fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+
+            // Enrolled Disciplines
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("📚 Minhas Disciplinas & Exames", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                    if (currentClient.disciplines.isEmpty()) {
+                        Text("Nenhuma disciplina inscrita.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        currentClient.disciplines.forEach { disc ->
+                            Text("• $disc", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+    }

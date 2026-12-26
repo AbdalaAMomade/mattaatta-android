@@ -3,10 +3,14 @@ package com.mattaatta
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
@@ -31,8 +35,17 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
-    private var tts: TextToSpeech? = null
     private var viewModelRef: MainViewModel? = null
+    private lateinit var audioManager: AudioManager
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            updateHeadsetState()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            updateHeadsetState()
+        }
+    }
 
     private val pickMultiple = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(20)
@@ -45,16 +58,16 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        checkPermissions()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
 
-        tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val chosen = listOf("pt-PT", "pt-BR", "pt")
-                    .map { Locale.forLanguageTag(it) }
-                    .firstOrNull { (tts?.isLanguageAvailable(it) ?: 0) >= TextToSpeech.LANG_AVAILABLE }
-                if (chosen != null) {
-                    tts?.language = chosen
-                }
+        com.mattaatta.tts.TtsSpeaker.init(this)
+
+        window.let {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 102)
             }
         }
 
@@ -62,8 +75,9 @@ class MainActivity : AppCompatActivity() {
             val viewModel: MainViewModel = viewModel()
             viewModelRef = viewModel
 
-            val headsetConnected = isHeadsetConnected()
-            viewModel.updateHeadsetConnection(headsetConnected)
+            androidx.compose.runtime.LaunchedEffect(viewModel) {
+                viewModel.updateHeadsetConnection(isHeadsetConnected())
+            }
 
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 showBiometricPrompt(viewModel)
@@ -74,7 +88,8 @@ class MainActivity : AppCompatActivity() {
                 onAuthenticateClick = { showBiometricPrompt(viewModel) },
                 onPickMediaClick = { pickMedia() },
                 onScanQrClick = { scanQr() },
-                onSpeak = { text -> speak(text) }
+                onSpeak = { text -> speak(text, 1) },
+                onSpeakRepeated = { text, repetitions -> speak(text, repetitions) }
             )
         }
     }
@@ -85,29 +100,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun isHeadsetConnected(): Boolean {
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            for (device in devices) {
-                if (device.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    device.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-                    return true
-                }
+    override fun onResume() {
+        super.onResume()
+        updateHeadsetState()
+        val vm = viewModelRef
+        val hasClientLink = !getSharedPreferences(com.mattaatta.tts.TtsPrefs.PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(com.mattaatta.tts.TtsPrefs.KEY_CHANNEL_ID, null).isNullOrBlank()
+        if (hasClientLink && vm?.isOperatorMode != true) {
+            if (!com.mattaatta.service.ClientTtsListenerService.isRunning) {
+                com.mattaatta.service.ClientTtsListenerService.start(this)
             }
-            return false
-        } else {
-            @Suppress("DEPRECATION")
-            return audioManager.isWiredHeadsetOn || audioManager.isBluetoothScoOn
+            if (isHeadsetConnected()) {
+                com.mattaatta.tts.TtsSpeaker.resumePendingIfReady(this)
+            }
         }
     }
 
+    private fun updateHeadsetState() {
+        viewModelRef?.updateHeadsetConnection(isHeadsetConnected())
+    }
+
+    private fun isHeadsetConnected(): Boolean =
+        com.mattaatta.tts.HeadsetHelper.isHeadsetConnected(this)
+
     override fun onDestroy() {
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
+        audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        com.mattaatta.tts.TtsSpeaker.releaseIfIdle()
         viewModelRef = null
         super.onDestroy()
     }
@@ -120,14 +138,26 @@ class MainActivity : AppCompatActivity() {
         }
 
     private fun showBiometricPrompt(viewModel: MainViewModel?) {
+        val vm = viewModel ?: viewModelRef
         val authenticators = allowedAuthenticators()
         when (BiometricManager.from(this).canAuthenticate(authenticators)) {
-            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED,
-            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> {
-                viewModel?.unlockApp()
+            BiometricManager.BIOMETRIC_SUCCESS -> {
+                vm?.clearLockError()
+            }
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
+                vm?.setLockError("Configure um PIN, padrão ou biometria nas Definições do Android para desbloquear a aplicação.")
                 return
             }
-            else -> Unit
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE,
+            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE,
+            BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED -> {
+                vm?.setLockError("Autenticação segura indisponível neste dispositivo.")
+                return
+            }
+            else -> {
+                vm?.setLockError("Não foi possível verificar a segurança do dispositivo.")
+                return
+            }
         }
 
         val prompt = BiometricPrompt(
@@ -135,12 +165,18 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    val vm = viewModel ?: viewModelRef
-                    vm?.unlockApp()
+                    (viewModel ?: viewModelRef)?.unlockApp()
                 }
 
-                override fun onAuthenticationError(code: Int, msg: CharSequence) {}
-                override fun onAuthenticationFailed() {}
+                override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                    if (code != BiometricPrompt.ERROR_USER_CANCELED && code != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                        (viewModel ?: viewModelRef)?.setLockError(msg.toString())
+                    }
+                }
+
+                override fun onAuthenticationFailed() {
+                    (viewModel ?: viewModelRef)?.setLockError("Identidade não reconhecida. Tente novamente.")
+                }
             }
         )
 
@@ -155,7 +191,7 @@ class MainActivity : AppCompatActivity() {
             prompt.authenticate(info)
         } catch (e: Exception) {
             Log.e(TAG, "Biometric prompt failed", e)
-            viewModelRef?.unlockApp()
+            vm?.setLockError("Erro ao iniciar a verificação biométrica. Tente novamente.")
         }
     }
 
@@ -173,8 +209,7 @@ class MainActivity : AppCompatActivity() {
         GmsBarcodeScanning.getClient(this, options).startScan()
             .addOnSuccessListener { code ->
                 val raw = code.rawValue ?: ""
-                Log.i(TAG, "QR scanned: $raw")
-                if (raw.length > 0) {
+                if (raw.isNotBlank()) {
                     viewModelRef?.linkOperator(raw)
                     speak("Dispositivo vinculado com sucesso")
                 }
@@ -184,8 +219,8 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
-    private fun speak(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "mattaatta-tts")
+    private fun speak(text: String, repetitions: Int = 1) {
+        com.mattaatta.tts.TtsSpeaker.speak(this, text, repetitions)
     }
 
     companion object {

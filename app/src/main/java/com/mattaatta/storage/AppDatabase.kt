@@ -20,6 +20,7 @@ data class ClientEntity(
     val phonesJson: String,
     val institutionsJson: String,
     val coursesJson: String,
+    val courseKeysJson: String = "[]",
     val disciplinesJson: String,
     val year: String,
     val examDateStr: String,
@@ -42,6 +43,7 @@ data class ClientEntity(
         val phonesList: List<Phone> = try { gson.fromJson(phonesJson, phonesType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val instList: List<String> = try { gson.fromJson(institutionsJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val coursesList: List<String> = try { gson.fromJson(coursesJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
+        val courseKeysList: List<String> = try { gson.fromJson(courseKeysJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val discList: List<String> = try { gson.fromJson(disciplinesJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val paymentsList: List<PaymentInstallment> = try { gson.fromJson(paymentsJson, paymentsType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val linkObj = linkJson?.let { try { gson.fromJson(it, ClientLink::class.java) } catch (e: Exception) { null } }
@@ -54,6 +56,7 @@ data class ClientEntity(
             phones = phonesList,
             institutions = instList,
             courses = coursesList,
+            courseKeys = courseKeysList,
             disciplines = discList,
             year = year,
             examDate = date,
@@ -79,6 +82,7 @@ data class ClientEntity(
                 phonesJson = gson.toJson(client.phones),
                 institutionsJson = gson.toJson(client.institutions),
                 coursesJson = gson.toJson(client.courses),
+                courseKeysJson = gson.toJson(client.courseKeys),
                 disciplinesJson = gson.toJson(client.disciplines),
                 year = client.year,
                 examDateStr = client.examDate.toString(),
@@ -163,9 +167,12 @@ interface MessageDao {
 
     @Query("DELETE FROM messages WHERE id = :msgId")
     suspend fun deleteMessage(msgId: String)
+
+    @Query("DELETE FROM messages WHERE id IN (:msgIds)")
+    suspend fun deleteMessages(msgIds: List<String>)
 }
 
-@Database(entities = [ClientEntity::class, MessageEntity::class], version = 5, exportSchema = false)
+@Database(entities = [ClientEntity::class, MessageEntity::class], version = 6, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun clientDao(): ClientDao
     abstract fun messageDao(): MessageDao
@@ -174,6 +181,12 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
+        private val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE clients ADD COLUMN courseKeysJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -181,7 +194,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "mattaatta_database"
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_5_6)
                     .build()
                 INSTANCE = instance
                 instance

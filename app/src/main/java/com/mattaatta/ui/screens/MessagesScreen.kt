@@ -1,10 +1,18 @@
 package com.mattaatta.ui.screens
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +34,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,8 +44,22 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -48,6 +72,7 @@ import com.mattaatta.model.Phone
 import com.mattaatta.model.Route
 import com.mattaatta.model.Message
 import com.mattaatta.model.MessageDraft
+import com.mattaatta.model.ResendMessageRequest
 import com.mattaatta.model.ScheduledMessage
 import com.mattaatta.viewmodel.MainViewModel
 import java.text.SimpleDateFormat
@@ -80,24 +105,27 @@ private fun isDateMatchingSchedule(examDate: java.time.LocalDate?, scheduleStr: 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun MessagesScreen(
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    onSpeak: (String) -> Unit = {},
+    onSpeakRepeated: (String, Int) -> Unit = { text, _ -> onSpeak(text) }
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showCreateWizard by remember { mutableStateOf(false) }
 
-    val allRoutes = remember { listOf(Route.SIM, Route.APP_DIRETO, Route.DIRECT_ENCRYPTED, Route.TWILIO) }
+    val allRoutes = remember { listOf(Route.SIM, Route.APP_DIRETO, Route.TWILIO) }
     val routeLabels = remember {
         mapOf(
             Route.SIM to "SIM",
             Route.APP_DIRETO to "App",
-            Route.DIRECT_ENCRYPTED to "Criptografar",
             Route.TWILIO to "Gateway"
         )
     }
     val selectedWizardRoutes = remember { mutableStateMapOf<Route, Boolean>() }
+    var encryptMessage by remember { mutableStateOf(viewModel.lastEncryptEnabled) }
     LaunchedEffect(showCreateWizard) {
         if (showCreateWizard) {
             allRoutes.forEach { r -> selectedWizardRoutes[r] = (r == Route.SIM) }
+            encryptMessage = viewModel.lastEncryptEnabled
         }
     }
 
@@ -119,14 +147,36 @@ fun MessagesScreen(
     // Map of clientId -> isSelected
     val clientSelectionState = remember { mutableStateMapOf<Int, Boolean>() }
 
-    var messageToDelete by remember { mutableStateOf<Message?>(null) }
-    var draftToDelete by remember { mutableStateOf<MessageDraft?>(null) }
-    var longClickedDraftId by remember { mutableStateOf<String?>(null) }
-    var longClickedMessageId by remember { mutableStateOf<String?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedDraftIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedScheduledIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+    var showResendDialog by remember { mutableStateOf(false) }
     var viewDraftDialog by remember { mutableStateOf<MessageDraft?>(null) }
     var viewMessageDialog by remember { mutableStateOf<Message?>(null) }
     var scheduledToDelete by remember { mutableStateOf<ScheduledMessage?>(null) }
     var reviewScheduled by remember { mutableStateOf<ScheduledMessage?>(null) }
+
+    val pagerState = rememberPagerState(pageCount = { 3 })
+    val coroutineScope = rememberCoroutineScope()
+
+    fun clearSelection() {
+        selectionMode = false
+        selectedDraftIds = emptySet()
+        selectedMessageIds = emptySet()
+        selectedScheduledIds = emptySet()
+        showBulkDeleteConfirm = false
+        showResendDialog = false
+    }
+
+    LaunchedEffect(pagerState.currentPage) {
+        clearSelection()
+    }
+
+    BackHandler(enabled = selectionMode) {
+        clearSelection()
+    }
 
     var showSendConfirmation by remember { mutableStateOf(false) }
     var showForcedSendConfirmation by remember { mutableStateOf(false) }
@@ -138,6 +188,39 @@ fun MessagesScreen(
 
     val filteredMessages = viewModel.messages.filter { msg ->
         msg.text.contains(searchQuery, ignoreCase = true)
+    }
+
+    val activeTabVisibleIds: List<String> = when (pagerState.currentPage) {
+        0 -> viewModel.messageDrafts.map { it.id }
+        1 -> filteredMessages.map { it.id }
+        else -> viewModel.scheduledMessages.map { it.id }
+    }
+    val activeSelectedIds: Set<String> = when (pagerState.currentPage) {
+        0 -> selectedDraftIds.intersect(activeTabVisibleIds.toSet())
+        1 -> selectedMessageIds.intersect(activeTabVisibleIds.toSet())
+        else -> selectedScheduledIds.intersect(activeTabVisibleIds.toSet())
+    }
+    val allActiveSelected = activeTabVisibleIds.isNotEmpty() && activeSelectedIds.size == activeTabVisibleIds.size
+
+    fun toggleDraftSelection(id: String) {
+        selectedDraftIds = if (id in selectedDraftIds) selectedDraftIds - id else selectedDraftIds + id
+    }
+
+    fun toggleMessageSelection(id: String) {
+        selectedMessageIds = if (id in selectedMessageIds) selectedMessageIds - id else selectedMessageIds + id
+    }
+
+    fun toggleScheduledSelection(id: String) {
+        selectedScheduledIds = if (id in selectedScheduledIds) selectedScheduledIds - id else selectedScheduledIds + id
+    }
+
+    fun toggleSelectAllActive() {
+        val target = if (allActiveSelected) emptySet() else activeTabVisibleIds.toSet()
+        when (pagerState.currentPage) {
+            0 -> selectedDraftIds = target
+            1 -> selectedMessageIds = target
+            else -> selectedScheduledIds = target
+        }
     }
 
     Scaffold(
@@ -191,32 +274,253 @@ fun MessagesScreen(
                         textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
                     )
                 }
+                if (viewModel.isOperatorMode && !selectionMode && activeTabVisibleIds.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = { selectionMode = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.SelectAll,
+                            contentDescription = "Selecionar mensagens",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(12.dp))
 
-            val pagerState = rememberPagerState(pageCount = { 2 })
-            val coroutineScope = rememberCoroutineScope()
+            if (!viewModel.isOperatorMode) {
+                Text("Mensagens Recebidas", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.height(8.dp))
+                val appSourceMessages = if (viewModel.clientLink != null) {
+                    viewModel.clientInboxMessages
+                } else {
+                    viewModel.messages.filter {
+                        (viewModel.selectedClientId == null || it.clientId == viewModel.selectedClientId) &&
+                            (it.route == Route.APP_DIRETO || it.route == Route.DIRECT_ENCRYPTED)
+                    }
+                }
+                val smsInboxById = viewModel.clientSmsInboxMessages.associateBy { it.id }
+                val smsSourceMessages = viewModel.clientSmsInboxMessages.map { sms ->
+                    Message(
+                        id = sms.id,
+                        clientId = 0,
+                        text = sms.displayText,
+                        sentByOperator = true,
+                        timestamp = sms.timestamp,
+                        route = if (sms.encrypted) Route.DIRECT_ENCRYPTED else Route.SIM,
+                        delivered = true
+                    )
+                }
+                val clientMessages = (appSourceMessages + smsSourceMessages)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestamp }
+                    .filter { msg ->
+                        searchQuery.isBlank() || msg.text.contains(searchQuery, ignoreCase = true)
+                    }
+                if (clientMessages.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (viewModel.clientLink == null && !viewModel.clientLinked && viewModel.clientSmsInboxMessages.isEmpty()) {
+                                "Nenhuma mensagem recebida ainda.\nAguardando emparelhamento pelo operador ou SMS [MTT]."
+                            } else {
+                                "Nenhuma mensagem recebida."
+                            },
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(clientMessages, key = { it.id }) { msg ->
+                            val smsMeta = smsInboxById[msg.id]
+                            val isSmsMsg = smsMeta != null
+                            val isEncrypted = if (isSmsMsg) smsMeta!!.encrypted else msg.route == Route.DIRECT_ENCRYPTED
+                            val displayText = msg.text
+                            val canRead = if (isSmsMsg) {
+                                viewModel.headsetConnected && (if (isEncrypted) viewModel.clientReadEncryptedRoute else viewModel.clientReadSmsRoute)
+                            } else {
+                                viewModel.shouldReadMessage(msg.route)
+                            }
+                            val badgeText = when {
+                                isSmsMsg && isEncrypted -> "🔒 SMS (Encriptado)"
+                                isSmsMsg -> "SMS (Offline)"
+                                isEncrypted -> "🔒 Rota App (Encriptada)"
+                                else -> "Rota App"
+                            }
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(
+                                            text = badgeText + if (smsMeta != null && smsMeta.readCompletedAtMs > 0L) " • Lida" else "",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(sdf.format(Date(msg.timestamp)), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text(
+                                        text = displayText,
+                                        fontSize = if (isEncrypted) 11.sp else 13.sp,
+                                        fontFamily = if (isEncrypted) androidx.compose.ui.text.font.FontFamily.Monospace else null,
+                                        color = if (isEncrypted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = if (isEncrypted) 4 else Int.MAX_VALUE,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                    if (canRead) {
+                                        val isThisSpeaking = com.mattaatta.tts.TtsSpeaker.isSpeaking &&
+                                            com.mattaatta.tts.TtsSpeaker.activeMessageId == msg.id
+                                        val msgContext = androidx.compose.ui.platform.LocalContext.current
+                                        Button(
+                                            onClick = {
+                                                if (isThisSpeaking) {
+                                                    com.mattaatta.tts.TtsSpeaker.stop()
+                                                } else {
+                                                    val spokenText = if (isEncrypted) {
+                                                        viewModel.decryptMessageText(msg.text)
+                                                    } else {
+                                                        msg.text
+                                                    }
+                                                    com.mattaatta.tts.TtsSpeaker.speak(
+                                                        context = msgContext,
+                                                        text = spokenText,
+                                                        repetitions = viewModel.clientReadRepetitions,
+                                                        messageId = msg.id,
+                                                        requireHeadset = true
+                                                    )
+                                                }
+                                            },
+                                            colors = if (isThisSpeaking) {
+                                                ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                            } else {
+                                                ButtonDefaults.buttonColors()
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                if (isThisSpeaking) "⏹ Parar Leitura" else "🔊 Ouvir Mensagem (${viewModel.clientReadRepetitions}x)",
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    } else if (!viewModel.headsetConnected) {
+                                        Text(
+                                            "Conecte um auricular para ouvir esta mensagem.",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                TabRow(selectedTabIndex = pagerState.currentPage) {
+                    Tab(
+                        selected = pagerState.currentPage == 0,
+                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
+                        text = { Text("Rascunhos (${viewModel.messageDrafts.size})", fontSize = 11.sp, maxLines = 1) }
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 1,
+                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
+                        text = { Text("Enviadas (${filteredMessages.size})", fontSize = 11.sp, maxLines = 1) }
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 2,
+                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(2) } },
+                        text = { Text("Agendadas (${viewModel.scheduledMessages.size})", fontSize = 11.sp, maxLines = 1) }
+                    )
+                }
+                if (selectionMode) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { clearSelection() },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Cancelar seleção",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "${activeSelectedIds.size} sel.",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = { toggleSelectAllActive() },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text(
+                                        text = if (allActiveSelected) "Limpar" else "Todas",
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                if (pagerState.currentPage == 1) {
+                                    IconButton(
+                                        onClick = { showResendDialog = true },
+                                        enabled = activeSelectedIds.isNotEmpty(),
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Send,
+                                            contentDescription = "Reenviar selecionadas",
+                                            tint = if (activeSelectedIds.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { showBulkDeleteConfirm = true },
+                                    enabled = activeSelectedIds.isNotEmpty(),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Apagar selecionadas",
+                                        tint = if (activeSelectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
 
-            TabRow(selectedTabIndex = pagerState.currentPage) {
-                Tab(
-                    selected = pagerState.currentPage == 0,
-                    onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
-                    text = { Text("Rascunhos (${viewModel.messageDrafts.size})", fontSize = 12.sp) }
-                )
-                Tab(
-                    selected = pagerState.currentPage == 1,
-                    onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
-                    text = { Text("Enviadas (${filteredMessages.size})", fontSize = 12.sp) }
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            ) { page ->
-                when (page) {
-                    0 -> {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                ) { page ->
+                    when (page) {
+                        0 -> {
                         // Rascunhos Subtab
                         Box(modifier = Modifier.fillMaxSize()) {
                             if (viewModel.messageDrafts.isEmpty()) {
@@ -229,16 +533,33 @@ fun MessagesScreen(
                                     contentPadding = PaddingValues(bottom = 70.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    items(viewModel.messageDrafts) { draft ->
+                                    items(viewModel.messageDrafts, key = { it.id }) { draft ->
+                                        val isSelected = selectionMode && draft.id in selectedDraftIds
                                         Card(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .combinedClickable(
-                                                    onClick = { viewDraftDialog = draft },
+                                                    onClick = {
+                                                        if (selectionMode) {
+                                                            toggleDraftSelection(draft.id)
+                                                        } else {
+                                                            viewDraftDialog = draft
+                                                        }
+                                                    },
                                                     onLongClick = {
-                                                        longClickedDraftId = if (longClickedDraftId == draft.id) null else draft.id
+                                                        if (!selectionMode) {
+                                                            selectionMode = true
+                                                            selectedDraftIds = setOf(draft.id)
+                                                        } else {
+                                                            toggleDraftSelection(draft.id)
+                                                        }
                                                     }
                                                 ),
+                                            colors = if (isSelected) {
+                                                CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                                            } else {
+                                                CardDefaults.cardColors()
+                                            },
                                             elevation = CardDefaults.cardElevation(2.dp)
                                         ) {
                                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -248,10 +569,12 @@ fun MessagesScreen(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text("Rascunho de Mensagem", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                                                    if (longClickedDraftId == draft.id) {
-                                                        IconButton(onClick = { draftToDelete = draft }, modifier = Modifier.size(24.dp)) {
-                                                            Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                                                        }
+                                                    if (selectionMode) {
+                                                        Checkbox(
+                                                            checked = isSelected,
+                                                            onCheckedChange = { toggleDraftSelection(draft.id) },
+                                                            modifier = Modifier.size(24.dp)
+                                                        )
                                                     }
                                                 }
                                                 val instsStr = draft.institutions.filter { it.value }.keys.joinToString(", ")
@@ -260,23 +583,25 @@ fun MessagesScreen(
                                                 if (discsStr.isNotBlank()) Text("Disciplinas: $discsStr", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 if (draft.messageText.isNotBlank()) Text("Texto: ${draft.messageText}", fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Button(
-                                                    onClick = {
-                                                        selectedInstitutions.clear()
-                                                        selectedInstitutions.putAll(draft.institutions)
-                                                        selectedDisciplinesMap.clear()
-                                                        selectedDisciplinesMap.putAll(draft.disciplines)
-                                                        clientSelectionState.clear()
-                                                        clientSelectionState.putAll(draft.clientSelection)
-                                                        messageTextInput = draft.messageText
-                                                        messageTextInputSecond = draft.messageTextSecond
-                                                        dateTimeInput = draft.dateTime
-                                                        showCreateWizard = true
-                                                    },
-                                                    modifier = Modifier.fillMaxWidth().height(32.dp)
-                                                ) {
-                                                    Text("Continuar Rascunho", fontSize = 11.sp)
+                                                if (!selectionMode) {
+                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    Button(
+                                                        onClick = {
+                                                            selectedInstitutions.clear()
+                                                            selectedInstitutions.putAll(draft.institutions)
+                                                            selectedDisciplinesMap.clear()
+                                                            selectedDisciplinesMap.putAll(draft.disciplines)
+                                                            clientSelectionState.clear()
+                                                            clientSelectionState.putAll(draft.clientSelection)
+                                                            messageTextInput = draft.messageText
+                                                            messageTextInputSecond = draft.messageTextSecond
+                                                            dateTimeInput = draft.dateTime
+                                                            showCreateWizard = true
+                                                        },
+                                                        modifier = Modifier.fillMaxWidth().height(32.dp)
+                                                    ) {
+                                                        Text("Continuar Rascunho", fontSize = 11.sp)
+                                                    }
                                                 }
                                             }
                                         }
@@ -299,20 +624,37 @@ fun MessagesScreen(
                                     }
                                 }
                             } else {
-                                items(filteredMessages) { msg ->
+                                items(filteredMessages, key = { it.id }) { msg ->
                                     val client = viewModel.clients.find { it.id == msg.clientId }
                                     val clientName = client?.name ?: "Cliente #${msg.clientId}"
                                     val clientDiscipline = client?.disciplines?.joinToString(", ") ?: "Geral"
+                                    val isSelected = selectionMode && msg.id in selectedMessageIds
 
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .combinedClickable(
-                                                onClick = { viewMessageDialog = msg },
+                                                onClick = {
+                                                    if (selectionMode) {
+                                                        toggleMessageSelection(msg.id)
+                                                    } else {
+                                                        viewMessageDialog = msg
+                                                    }
+                                                },
                                                 onLongClick = {
-                                                    longClickedMessageId = if (longClickedMessageId == msg.id) null else msg.id
+                                                    if (!selectionMode) {
+                                                        selectionMode = true
+                                                        selectedMessageIds = setOf(msg.id)
+                                                    } else {
+                                                        toggleMessageSelection(msg.id)
+                                                    }
                                                 }
                                             ),
+                                        colors = if (isSelected) {
+                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                                        } else {
+                                            CardDefaults.cardColors()
+                                        },
                                         elevation = CardDefaults.cardElevation(2.dp)
                                     ) {
                                         Row(
@@ -328,9 +670,108 @@ fun MessagesScreen(
                                                 Text(text = msg.text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                 Text(text = "Rota: ${msg.route} • ${if (msg.delivered) "Entregue" else "Pendente/Sem Relatório"}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
-                                            if (viewModel.isOperatorMode && longClickedMessageId == msg.id) {
-                                                IconButton(onClick = { messageToDelete = msg }) {
-                                                    Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error)
+                                            if (viewModel.isOperatorMode && selectionMode) {
+                                                Checkbox(
+                                                    checked = isSelected,
+                                                    onCheckedChange = { toggleMessageSelection(msg.id) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    2 -> {
+                        // Agendadas Subtab
+                        if (viewModel.scheduledMessages.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("Nenhuma mensagem agendada.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 70.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(viewModel.scheduledMessages, key = { it.id }) { sched ->
+                                    val isSelected = selectionMode && sched.id in selectedScheduledIds
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (selectionMode) {
+                                                        toggleScheduledSelection(sched.id)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (!selectionMode) {
+                                                        selectionMode = true
+                                                        selectedScheduledIds = setOf(sched.id)
+                                                    } else {
+                                                        toggleScheduledSelection(sched.id)
+                                                    }
+                                                }
+                                            ),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = if (isSelected) {
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        )
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Agendada: ${sdf.format(Date(sched.scheduledTimestamp))}",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                if (selectionMode) {
+                                                    Checkbox(
+                                                        checked = isSelected,
+                                                        onCheckedChange = { toggleScheduledSelection(sched.id) },
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = "${sched.clientIds.size} dest.",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            if (sched.discipline.isNotBlank()) {
+                                                Text("Disciplinas: ${sched.discipline}", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
+                                            }
+                                            Text(sched.text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text("Rotas: ${sched.routes.joinToString(", ")}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (!selectionMode) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Button(
+                                                        onClick = { viewModel.sendScheduledNow(sched.id) },
+                                                        modifier = Modifier.weight(1f).height(32.dp),
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                                    ) {
+                                                        Text("Enviar Agora", fontSize = 11.sp)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { viewModel.deleteScheduledMessage(sched.id) },
+                                                        modifier = Modifier.weight(1f).height(32.dp),
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                                    ) {
+                                                        Text("Cancelar", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                                                    }
                                                 }
                                             }
                                         }
@@ -611,39 +1052,46 @@ fun MessagesScreen(
                             }
                         }
 
-                        // Dynamic Message Fields (Vivid highlighted colors, expanding dynamically up to 5 lines ~108dp)
+                        // Dynamic Message Fields
+                        val boxBg = MaterialTheme.colorScheme.surfaceVariant
+                        val primaryBorder = MaterialTheme.colorScheme.primary
+                        val secondaryBorder = MaterialTheme.colorScheme.secondary
+
                         if (chosenDisciplinesList.size == 1) {
                             val discName = chosenDisciplinesList.first().uppercase()
-                            val vividPrimary = Color(0xFF2979FF) // Vivid Bright Blue
                             Text(
-                                text = "Texto da Mensagem de $discName",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp,
-                                color = vividPrimary
+                                text = "Texto da Mensagem ($discName)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = primaryBorder
                             )
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 36.dp, max = 108.dp)
-                                    .border(3.dp, vividPrimary, RoundedCornerShape(8.dp)),
-                                color = Color(0xFF222222),
-                                shape = RoundedCornerShape(8.dp)
+                                    .heightIn(min = 56.dp, max = 120.dp)
+                                    .border(1.5.dp, primaryBorder, RoundedCornerShape(10.dp)),
+                                color = boxBg,
+                                shape = RoundedCornerShape(10.dp)
                             ) {
-                                Box(modifier = Modifier.padding(6.dp)) {
+                                Box(modifier = Modifier.padding(10.dp)) {
+                                    if (messageTextInput.isEmpty()) {
+                                        Text("Escreva a mensagem...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                                    }
                                     BasicTextField(
                                         value = messageTextInput,
                                         onValueChange = { messageTextInput = it },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .verticalScroll(rememberScrollState()),
-                                        cursorBrush = SolidColor(Color.White),
-                                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
+                                        cursorBrush = SolidColor(primaryBorder),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
                                     )
                                 }
                             }
+                            val smsCount = ((messageTextInput.length - 1).coerceAtLeast(0) / 160) + 1
                             Text(
-                                text = "${messageTextInput.length} carateres",
-                                fontSize = 9.sp,
+                                text = "${messageTextInput.length} carateres • ~$smsCount SMS",
+                                fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.End
@@ -651,39 +1099,36 @@ fun MessagesScreen(
                         } else if (chosenDisciplinesList.size == 2) {
                             val disc1 = chosenDisciplinesList[0]
                             val disc2 = chosenDisciplinesList[1]
-                            val color1 = Color(0xFF2979FF) // Vivid Bright Blue
-                            val color2 = Color(0xFFD500F9) // Vivid Electric Purple/Magenta
-                            val boxBg = Color(0xFF222222)
 
                             Text(
-                                text = "Texto da Mensagem de ${disc1.uppercase()}",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp,
-                                color = color1
+                                text = "Mensagem 1 (${disc1.uppercase()})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = primaryBorder
                             )
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 36.dp, max = 108.dp)
-                                    .border(3.dp, color1, RoundedCornerShape(8.dp)),
+                                    .heightIn(min = 48.dp, max = 108.dp)
+                                    .border(1.5.dp, primaryBorder, RoundedCornerShape(10.dp)),
                                 color = boxBg,
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
-                                Box(modifier = Modifier.padding(6.dp)) {
+                                Box(modifier = Modifier.padding(8.dp)) {
                                     BasicTextField(
                                         value = messageTextInput,
                                         onValueChange = { messageTextInput = it },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .verticalScroll(rememberScrollState()),
-                                        cursorBrush = SolidColor(Color.White),
-                                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
+                                        cursorBrush = SolidColor(primaryBorder),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
                                     )
                                 }
                             }
                             Text(
                                 text = "${messageTextInput.length} carateres",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.End
@@ -691,114 +1136,133 @@ fun MessagesScreen(
 
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Texto da Mensagem de ${disc2.uppercase()}",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp,
-                                color = color2
+                                text = "Mensagem 2 (${disc2.uppercase()})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = secondaryBorder
                             )
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 36.dp, max = 108.dp)
-                                    .border(3.dp, color2, RoundedCornerShape(8.dp)),
+                                    .heightIn(min = 48.dp, max = 108.dp)
+                                    .border(1.5.dp, secondaryBorder, RoundedCornerShape(10.dp)),
                                 color = boxBg,
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
-                                Box(modifier = Modifier.padding(6.dp)) {
+                                Box(modifier = Modifier.padding(8.dp)) {
                                     BasicTextField(
                                         value = messageTextInputSecond,
                                         onValueChange = { messageTextInputSecond = it },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .verticalScroll(rememberScrollState()),
-                                        cursorBrush = SolidColor(Color.White),
-                                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
+                                        cursorBrush = SolidColor(secondaryBorder),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
                                     )
                                 }
                             }
                             Text(
                                 text = "${messageTextInputSecond.length} carateres",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.End
                             )
                         } else {
-                            Text("Texto da Mensagem:", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("Texto da Mensagem:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 36.dp, max = 108.dp)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
-                                color = Color(0xFF222222),
-                                shape = RoundedCornerShape(8.dp)
+                                    .heightIn(min = 56.dp, max = 120.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                                color = boxBg,
+                                shape = RoundedCornerShape(10.dp)
                             ) {
-                                Box(modifier = Modifier.padding(6.dp)) {
+                                Box(modifier = Modifier.padding(10.dp)) {
                                     BasicTextField(
                                         value = messageTextInput,
                                         onValueChange = { messageTextInput = it },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .verticalScroll(rememberScrollState()),
-                                        cursorBrush = SolidColor(Color.White),
-                                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = Color.White)
+                                        cursorBrush = SolidColor(primaryBorder),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
                                     )
                                 }
                             }
                             Text(
                                 text = "${messageTextInput.length} carateres",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.End
                             )
                         }
+
+                        val wizardContext = LocalContext.current
+                        OutlinedButton(
+                            onClick = {
+                                val cal = java.util.Calendar.getInstance()
+                                try {
+                                    sdf.parse(dateTimeInput)?.let { cal.time = it }
+                                } catch (_: Exception) {}
+                                DatePickerDialog(
+                                    wizardContext,
+                                    { _, y, m, d ->
+                                        TimePickerDialog(
+                                            wizardContext,
+                                            { _, h, min ->
+                                                dateTimeInput = String.format(Locale.getDefault(), "%02d-%02d-%d %02d:%02d", d, m + 1, y, h, min)
+                                            },
+                                            cal.get(java.util.Calendar.HOUR_OF_DAY),
+                                            cal.get(java.util.Calendar.MINUTE),
+                                            true
+                                        ).show()
+                                    },
+                                    cal.get(java.util.Calendar.YEAR),
+                                    cal.get(java.util.Calendar.MONTH),
+                                    cal.get(java.util.Calendar.DAY_OF_MONTH)
+                                ).show()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(36.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        ) {
+                            Text("Agendar / Data: $dateTimeInput", fontSize = 11.sp)
+                        }
                     }
 
-                    // Always visible single horizontal line of routes with subtle vertical dividers (exact scale 0.55f as Institutions)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                            .horizontalScroll(rememberScrollState())
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        allRoutes.forEachIndexed { index, route ->
+                        allRoutes.forEach { route ->
                             val isChecked = selectedWizardRoutes[route] == true
-                            Row(
-                                modifier = Modifier
-                                    .combinedClickable(
-                                        onLongClick = { selectedWizardRoutes[route] = !isChecked },
-                                        onClick = { }
-                                    )
-                                    .padding(horizontal = 1.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy((-3).dp)
-                            ) {
-                                Box(modifier = Modifier.scale(0.55f)) {
-                                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                                        Checkbox(
-                                            checked = isChecked,
-                                            onCheckedChange = { }
-                                        )
+                            FilterChip(
+                                selected = isChecked,
+                                onClick = { selectedWizardRoutes[route] = !isChecked },
+                                label = { Text(routeLabels[route] ?: route.name, fontSize = 11.sp, maxLines = 1) }
+                            )
+                        }
+                        IconButton(
+                            onClick = { encryptMessage = !encryptMessage },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .semantics {
+                                    contentDescription = if (encryptMessage) {
+                                        "Criptografar mensagem: ativado"
+                                    } else {
+                                        "Criptografar mensagem: desativado"
                                     }
                                 }
-                                Text(
-                                    text = routeLabels[route] ?: route.name,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-
-                            if (index < allRoutes.size - 1) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(14.dp)
-                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                )
-                            }
+                        ) {
+                            EncryptionPadlockIcon(
+                                locked = encryptMessage,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                     }
 
@@ -989,7 +1453,7 @@ fun MessagesScreen(
         AlertDialog(
             onDismissRequest = { showSendConfirmation = false },
             title = { Text("Confirmar Envio", maxLines = 1) },
-            text = { Text("Deseja confirmar o envio desta mensagem aos clientes selecionados?", maxLines = 2) },
+            text = { Text("Enviar mensagem aos clientes selecionados?", maxLines = 2) },
             confirmButton = {
                 Button(onClick = {
                     val chosenInsts = viewModel.configuredInstitutions.filter { selectedInstitutions[it] == true }
@@ -1010,9 +1474,9 @@ fun MessagesScreen(
 
                     val chosenRoutes = allRoutes.filter { selectedWizardRoutes[it] == true }.toSet().toList().ifEmpty { listOf(Route.SIM) }
                     val discStr = if (pendingDisciplinesText.isNotBlank()) pendingDisciplinesText else selectedDisciplinesMap.filter { it.value }.keys.joinToString(", ")
-                    viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false, chosenRoutes)
+                    viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false, chosenRoutes, encryptMessage)
                     if (selectedDisciplinesMap.filter { it.value }.keys.size == 2 && messageTextInputSecond.isNotBlank()) {
-                        viewModel.createScheduledMessage(targetIds, messageTextInputSecond, timestamp + (delayMinutesInput.toLongOrNull() ?: 10L) * 60000L, chosenInsts, discStr, false, chosenRoutes)
+                        viewModel.createScheduledMessage(targetIds, messageTextInputSecond, timestamp + (delayMinutesInput.toLongOrNull() ?: 10L) * 60000L, chosenInsts, discStr, false, chosenRoutes, encryptMessage)
                     }
 
                     showSendConfirmation = false
@@ -1030,6 +1494,7 @@ fun MessagesScreen(
             }
         )
     }
+}
 
     // View Draft Dialog
     viewDraftDialog?.let { draft ->
@@ -1113,49 +1578,589 @@ fun MessagesScreen(
         )
     }
 
-    // Draft Delete Confirmation Dialog
-    draftToDelete?.let { draft ->
+    // Resend Selected Sent Messages Dialog
+    if (showResendDialog && pagerState.currentPage == 1) {
+        val selectedMessages = viewModel.messages.filter { it.id in selectedMessageIds }
+        if (selectedMessages.isNotEmpty()) {
+            ResendMessagesDialog(
+                messages = selectedMessages,
+                viewModel = viewModel,
+                allRoutes = allRoutes,
+                routeLabels = routeLabels,
+                onDismiss = { showResendDialog = false },
+                onConfirm = { requests ->
+                    viewModel.resendMessages(requests)
+                    clearSelection()
+                }
+            )
+        } else {
+            showResendDialog = false
+        }
+    }
+
+    // Bulk Delete Confirmation Dialog
+    if (showBulkDeleteConfirm && activeSelectedIds.isNotEmpty()) {
+        val count = activeSelectedIds.size
+        val confirmText = when (pagerState.currentPage) {
+            0 -> "Deseja realmente apagar $count rascunho(s) de mensagem selecionado(s)?"
+            1 -> "Deseja realmente apagar $count mensagem(ns) enviada(s) selecionada(s)?"
+            else -> "Deseja realmente cancelar e apagar $count mensagem(ns) agendada(s) selecionada(s)?"
+        }
         AlertDialog(
-            onDismissRequest = { draftToDelete = null },
+            onDismissRequest = { showBulkDeleteConfirm = false },
             title = { Text("Confirmar Eliminação", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
-            text = { Text("Deseja realmente apagar este rascunho de mensagem?", fontSize = 13.sp) },
+            text = { Text(confirmText, fontSize = 13.sp) },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.removeMessageDraft(draft.id)
-                    draftToDelete = null
-                    longClickedDraftId = null
-                }) {
-                    Text("Apagar")
+                Button(
+                    onClick = {
+                        val idsToDelete = activeSelectedIds
+                        when (pagerState.currentPage) {
+                            0 -> viewModel.removeMessageDrafts(idsToDelete)
+                            1 -> viewModel.deleteMessages(idsToDelete)
+                            else -> viewModel.deleteScheduledMessages(idsToDelete)
+                        }
+                        clearSelection()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Apagar ($count)")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { draftToDelete = null }) {
+                TextButton(onClick = { showBulkDeleteConfirm = false }) {
                     Text("Cancelar")
                 }
             }
         )
     }
+}
 
-    // Sent Message Delete Confirmation Dialog
-    messageToDelete?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { messageToDelete = null },
-            title = { Text("Confirmar Eliminação", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
-            text = { Text("Deseja realmente apagar esta mensagem enviada do registo?", fontSize = 13.sp) },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.deleteMessage(msg.id)
-                    messageToDelete = null
-                    longClickedMessageId = null
-                }) {
-                    Text("Apagar")
+@Composable
+private fun ResendMessagesDialog(
+    messages: List<Message>,
+    viewModel: MainViewModel,
+    allRoutes: List<Route>,
+    routeLabels: Map<Route, String>,
+    onDismiss: () -> Unit,
+    onConfirm: (List<ResendMessageRequest>) -> Unit
+) {
+    val clientsById = remember(viewModel.clients) { viewModel.clients.associateBy { it.id } }
+    val uniqueClientIds = remember(messages) { messages.map { it.clientId }.distinct() }
+    val singleClient = if (uniqueClientIds.size == 1) clientsById[uniqueClientIds.first()] else null
+
+    // 0 = Aplicar a todas, 1 = Por mensagem
+    var configMode by remember { mutableStateOf(0) }
+
+    // Global config state
+    val globalRoutes = remember {
+        mutableStateMapOf<Route, Boolean>().apply {
+            allRoutes.forEach { r -> this[r] = (r == Route.SIM) }
+        }
+    }
+    // "__ALL__" = todos os números, "__FIRST__" = primeiro número, ou um número específico (quando singleClient != null)
+    var globalPhoneMode by remember { mutableStateOf("__ALL__") }
+    var globalEncrypt by remember { mutableStateOf(false) }
+
+    // Per-message config state
+    val perMsgRoutes = remember(messages) {
+        mutableStateMapOf<String, Map<Route, Boolean>>().apply {
+            messages.forEach { msg ->
+                val initialRoute = when (msg.route) {
+                    Route.DIRECT_ENCRYPTED, Route.APP_DIRETO -> Route.APP_DIRETO
+                    Route.TWILIO -> Route.TWILIO
+                    else -> Route.SIM
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { messageToDelete = null }) {
-                    Text("Cancelar")
+                this[msg.id] = allRoutes.associateWith { it == initialRoute }
+            }
+        }
+    }
+    // msgId -> "__ALL__" ou número específico
+    val perMsgPhoneMode = remember(messages) {
+        mutableStateMapOf<String, String>().apply {
+            messages.forEach { msg ->
+                this[msg.id] = "__ALL__"
+            }
+        }
+    }
+    val perMsgEncrypt = remember(messages) {
+        mutableStateMapOf<String, Boolean>().apply {
+            messages.forEach { msg ->
+                this[msg.id] = false
+            }
+        }
+    }
+
+    fun buildRequests(): List<ResendMessageRequest> {
+        return messages.map { msg ->
+            val client = clientsById[msg.clientId]
+            if (configMode == 0) {
+                val chosenRoutes = allRoutes.filter { globalRoutes[it] == true }
+                val sendAll = globalPhoneMode == "__ALL__"
+                val targetPhones = when (globalPhoneMode) {
+                    "__ALL__" -> emptyList()
+                    "__FIRST__" -> listOfNotNull(client?.phones?.firstOrNull()?.number)
+                    else -> listOf(globalPhoneMode)
+                }
+                ResendMessageRequest(
+                    originalMessageId = msg.id,
+                    clientId = msg.clientId,
+                    text = msg.text,
+                    routes = chosenRoutes,
+                    targetPhones = targetPhones,
+                    sendToAllPhones = sendAll,
+                    encrypt = globalEncrypt
+                )
+            } else {
+                val routeMap = perMsgRoutes[msg.id].orEmpty()
+                val chosenRoutes = allRoutes.filter { routeMap[it] == true }
+                val phoneMode = perMsgPhoneMode[msg.id] ?: "__ALL__"
+                val sendAll = phoneMode == "__ALL__"
+                val targetPhones = if (sendAll) emptyList() else listOf(phoneMode)
+                ResendMessageRequest(
+                    originalMessageId = msg.id,
+                    clientId = msg.clientId,
+                    text = msg.text,
+                    routes = chosenRoutes,
+                    targetPhones = targetPhones,
+                    sendToAllPhones = sendAll,
+                    encrypt = perMsgEncrypt[msg.id] == true
+                )
+            }
+        }
+    }
+
+    val currentRequests = buildRequests()
+    val hasValidRouteSelection = currentRequests.all { it.routes.isNotEmpty() }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .wrapContentHeight()
+                .padding(4.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Reenviar Mensagens (${messages.size})",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+
+                // Mode toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = configMode == 0,
+                        onClick = { configMode = 0 },
+                        label = { Text("Aplicar a todas", fontSize = 11.sp, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = configMode == 1,
+                        onClick = { configMode = 1 },
+                        label = { Text("Por mensagem", fontSize = 11.sp, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (configMode == 0) {
+                        Text("Rotas de reenvio:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            allRoutes.forEach { route ->
+                                val isChecked = globalRoutes[route] == true
+                                FilterChip(
+                                    selected = isChecked,
+                                    onClick = { globalRoutes[route] = !isChecked },
+                                    label = { Text(routeLabels[route] ?: route.name, fontSize = 11.sp, maxLines = 1) }
+                                )
+                            }
+                        }
+
+                        Text("Número(s) de destino:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        globalPhoneMode = "__ALL__"
+                                        globalEncrypt = false
+                                    },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = globalPhoneMode == "__ALL__",
+                                    onClick = {
+                                        globalPhoneMode = "__ALL__"
+                                        globalEncrypt = false
+                                    }
+                                )
+                                Text("Todos os números de cada cliente", fontSize = 12.sp)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { globalPhoneMode = "__FIRST__" },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = globalPhoneMode == "__FIRST__",
+                                    onClick = { globalPhoneMode = "__FIRST__" }
+                                )
+                                Text("Primeiro número de cada cliente", fontSize = 12.sp)
+                            }
+                            if (singleClient != null && singleClient.phones.isNotEmpty()) {
+                                singleClient.phones.forEach { phone ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { globalPhoneMode = phone.number },
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = globalPhoneMode == phone.number,
+                                            onClick = { globalPhoneMode = phone.number }
+                                        )
+                                        Text(
+                                            text = if (phone.encrypted) "${phone.number} (Encriptado)" else phone.number,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { globalEncrypt = !globalEncrypt }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                EncryptionPadlockIcon(locked = globalEncrypt, modifier = Modifier.size(22.dp))
+                                Text(
+                                    text = if (globalEncrypt) "Enviar encriptada" else "Enviar não encriptada",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Switch(
+                                checked = globalEncrypt,
+                                onCheckedChange = { globalEncrypt = it }
+                            )
+                        }
+
+                        // Inline warnings summary
+                        val chosenRoutes = allRoutes.filter { globalRoutes[it] == true }
+                        val unlinkedCount = messages.count { msg ->
+                            val c = clientsById[msg.clientId]
+                            (globalEncrypt || Route.APP_DIRETO in chosenRoutes) && c?.link == null
+                        }
+                        val noPhoneCount = messages.count { msg ->
+                            val c = clientsById[msg.clientId]
+                            (Route.SIM in chosenRoutes || Route.TWILIO in chosenRoutes) && c?.phones.isNullOrEmpty()
+                        }
+                        val undecryptableCount = messages.count { msg ->
+                            val c = clientsById[msg.clientId]
+                            viewModel.isEncryptedMessagePayload(msg.text) &&
+                                viewModel.resolvePlainTextForResend(msg.text, c?.link?.key) == null
+                        }
+                        if (unlinkedCount > 0) {
+                            Text(
+                                text = "⚠ $unlinkedCount mensagem(ns) pertencem a cliente(s) sem emparelhamento E2EE.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (noPhoneCount > 0) {
+                            Text(
+                                text = "⚠ $noPhoneCount mensagem(ns) pertencem a cliente(s) sem número de telemóvel.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (undecryptableCount > 0) {
+                            Text(
+                                text = "⚠ $undecryptableCount mensagem(ns) cifrada(s) sem chave E2EE disponível serão ignoradas.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    } else {
+                        messages.forEach { msg ->
+                            val client = clientsById[msg.clientId]
+                            val clientName = client?.name ?: "Cliente #${msg.clientId}"
+                            val routeMap = perMsgRoutes[msg.id].orEmpty()
+                            val chosenRoutes = allRoutes.filter { routeMap[it] == true }
+                            val phoneMode = perMsgPhoneMode[msg.id] ?: "__ALL__"
+                            val isEnc = perMsgEncrypt[msg.id] == true
+                            val phones = client?.phones.orEmpty()
+                            val undecryptable = viewModel.isEncryptedMessagePayload(msg.text) &&
+                                viewModel.resolvePlainTextForResend(msg.text, client?.link?.key) == null
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(clientName, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = viewModel.resolvePlainTextForResend(msg.text, client?.link?.key) ?: msg.text,
+                                        fontSize = 11.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        allRoutes.forEach { route ->
+                                            val isChecked = routeMap[route] == true
+                                            FilterChip(
+                                                selected = isChecked,
+                                                onClick = {
+                                                    perMsgRoutes[msg.id] = routeMap + (route to !isChecked)
+                                                },
+                                                label = { Text(routeLabels[route] ?: route.name, fontSize = 10.sp, maxLines = 1) }
+                                            )
+                                        }
+                                    }
+
+                                    // Destination phone choices for this client
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                perMsgPhoneMode[msg.id] = "__ALL__"
+                                                perMsgEncrypt[msg.id] = false
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = phoneMode == "__ALL__",
+                                            onClick = {
+                                                perMsgPhoneMode[msg.id] = "__ALL__"
+                                                perMsgEncrypt[msg.id] = false
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Text("Todos os números (${phones.size})", fontSize = 11.sp)
+                                    }
+                                    phones.forEach { phone ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { perMsgPhoneMode[msg.id] = phone.number },
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            RadioButton(
+                                                selected = phoneMode == phone.number,
+                                                onClick = { perMsgPhoneMode[msg.id] = phone.number },
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                            Text(
+                                                text = if (phone.encrypted) "${phone.number} (Encriptado)" else phone.number,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { perMsgEncrypt[msg.id] = !isEnc },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            EncryptionPadlockIcon(locked = isEnc, modifier = Modifier.size(18.dp))
+                                            Text(
+                                                text = if (isEnc) "Encriptada" else "Não encriptada",
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        Switch(
+                                            checked = isEnc,
+                                            onCheckedChange = { perMsgEncrypt[msg.id] = it }
+                                        )
+                                    }
+
+                                    if ((isEnc || Route.APP_DIRETO in chosenRoutes) && client?.link == null) {
+                                        Text(
+                                            text = "⚠ Cliente sem emparelhamento E2EE.",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if ((Route.SIM in chosenRoutes || Route.TWILIO in chosenRoutes) && phones.isEmpty()) {
+                                        Text(
+                                            text = "⚠ Cliente sem número de telemóvel.",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if (undecryptable) {
+                                        Text(
+                                            text = "⚠ Mensagem cifrada sem chave E2EE disponível.",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancelar")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onConfirm(currentRequests) },
+                        enabled = hasValidRouteSelection
+                    ) {
+                        Text("Reenviar (${messages.size})")
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EncryptionPadlockIcon(
+    locked: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val openProgress by animateFloatAsState(
+        targetValue = if (locked) 0f else 1f,
+        animationSpec = tween(durationMillis = 220),
+        label = "padlockOpenProgress"
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (locked) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(durationMillis = 220),
+        label = "padlockTintColor"
+    )
+
+    Canvas(
+        modifier = modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    ) {
+        val w = size.width
+        val h = size.height
+
+        val bodyWidth = w * 0.50f
+        val bodyHeight = h * 0.42f
+        val bodyLeft = w * 0.20f
+        val bodyTop = h * 0.48f
+        val bodyCenterX = bodyLeft + bodyWidth / 2f
+
+        val shackleRadius = w * 0.135f
+        val shackleStroke = w * 0.085f
+        val leftLegX = bodyCenterX - shackleRadius
+        val rightLegX = bodyCenterX + shackleRadius
+        val archCenterY = h * 0.30f
+        val legBottomY = bodyTop + h * 0.08f
+
+        val shacklePath = Path().apply {
+            moveTo(leftLegX, legBottomY)
+            lineTo(leftLegX, archCenterY)
+            arcTo(
+                rect = androidx.compose.ui.geometry.Rect(
+                    left = leftLegX,
+                    top = archCenterY - shackleRadius,
+                    right = rightLegX,
+                    bottom = archCenterY + shackleRadius
+                ),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = 180f,
+                forceMoveTo = false
+            )
+            lineTo(rightLegX, legBottomY)
+        }
+
+        // Swing shackle outward around the right leg hinge when unlocked.
+        val scaleX = 1f - 2f * openProgress
+        val liftY = -h * 0.06f * openProgress
+        withTransform({
+            translate(left = 0f, top = liftY)
+            scale(scaleX = scaleX, scaleY = 1f, pivot = Offset(rightLegX, bodyTop))
+        }) {
+            drawPath(
+                path = shacklePath,
+                color = tintColor,
+                style = Stroke(
+                    width = shackleStroke,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+        }
+
+        // Padlock body
+        drawRoundRect(
+            color = tintColor,
+            topLeft = Offset(bodyLeft, bodyTop),
+            size = Size(bodyWidth, bodyHeight),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
+        )
+
+        // Keyhole cutout
+        val keyholeRadius = bodyWidth * 0.11f
+        val keyholeCenterY = bodyTop + bodyHeight * 0.43f
+        drawCircle(
+            color = Color.Transparent,
+            radius = keyholeRadius,
+            center = Offset(bodyCenterX, keyholeCenterY),
+            blendMode = BlendMode.Clear
+        )
+        drawLine(
+            color = Color.Transparent,
+            start = Offset(bodyCenterX, keyholeCenterY),
+            end = Offset(bodyCenterX, bodyTop + bodyHeight * 0.72f),
+            strokeWidth = keyholeRadius * 0.9f,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Clear
         )
     }
 }

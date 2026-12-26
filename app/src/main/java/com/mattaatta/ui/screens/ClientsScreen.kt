@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -16,8 +17,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,6 +40,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -95,47 +100,121 @@ private data class InstColorTheme(
 private fun getInstTheme(index: Int): InstColorTheme {
     val themes = listOf(
         InstColorTheme(
-            headerBg = Color(0xFF1E3A8A),
-            headerText = Color(0xFFFFFFFF),
-            containerBorder = Color(0xFF3B82F6),
+            headerBg = Color(0xFF1A2842),
+            headerText = Color(0xFFE6EDF7),
+            containerBorder = Color(0xFF60A5FA),
             containerBg = Color.Transparent,
-            courseBg = Color(0xFFDBEAFE),
-            courseText = Color(0xFF1E40AF)
+            courseBg = Color(0xFF212C40),
+            courseText = Color(0xFF93C5FD)
         ),
         InstColorTheme(
-            headerBg = Color(0xFF065F46),
-            headerText = Color(0xFFFFFFFF),
-            containerBorder = Color(0xFF10B981),
+            headerBg = Color(0xFF13332F),
+            headerText = Color(0xFFE6EDF7),
+            containerBorder = Color(0xFF2DD4BF),
             containerBg = Color.Transparent,
-            courseBg = Color(0xFFD1FAE5),
-            courseText = Color(0xFF064E3B)
+            courseBg = Color(0xFF1D2C3A),
+            courseText = Color(0xFF5EEAD4)
         ),
         InstColorTheme(
-            headerBg = Color(0xFF581C87),
-            headerText = Color(0xFFFFFFFF),
-            containerBorder = Color(0xFF8B5CF6),
+            headerBg = Color(0xFF271E42),
+            headerText = Color(0xFFE6EDF7),
+            containerBorder = Color(0xFFA78BFA),
             containerBg = Color.Transparent,
-            courseBg = Color(0xFFEDE9FE),
-            courseText = Color(0xFF4C1D95)
+            courseBg = Color(0xFF24233C),
+            courseText = Color(0xFFC4B5FD)
         ),
         InstColorTheme(
-            headerBg = Color(0xFF7C2D12),
-            headerText = Color(0xFFFFFFFF),
+            headerBg = Color(0xFF362516),
+            headerText = Color(0xFFE6EDF7),
             containerBorder = Color(0xFFF59E0B),
             containerBg = Color.Transparent,
-            courseBg = Color(0xFFFEF3C7),
-            courseText = Color(0xFF78350F)
+            courseBg = Color(0xFF2B2729),
+            courseText = Color(0xFFFCD34D)
         ),
         InstColorTheme(
-            headerBg = Color(0xFF134E4A),
-            headerText = Color(0xFFFFFFFF),
-            containerBorder = Color(0xFF14B8A6),
+            headerBg = Color(0xFF14312B),
+            headerText = Color(0xFFE6EDF7),
+            containerBorder = Color(0xFF34D399),
             containerBg = Color.Transparent,
-            courseBg = Color(0xFFCCFBF1),
-            courseText = Color(0xFF115E59)
+            courseBg = Color(0xFF1E2D35),
+            courseText = Color(0xFF6EE7B7)
         )
     )
     return themes[index % themes.size]
+}
+
+private enum class ClientFilter(val label: String) {
+    ALL("Todos"),
+    OWING("Em dívida"),
+    PAID("Pagos"),
+    NO_PHONE("Sem nº"),
+    NO_INSTITUTION("Sem instituição"),
+    NO_COURSE("Sem curso")
+}
+
+private data class PinnedHeaderInfo(
+    val instIndex: Int,
+    val inst: String,
+    val course: String,
+    val clientCount: Int
+)
+
+@Composable
+private fun InstitutionHeaderBar(inst: String, theme: InstColorTheme) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .border(2.dp, theme.containerBorder, RoundedCornerShape(10.dp)),
+        color = theme.headerBg,
+        shape = RoundedCornerShape(10.dp),
+        shadowElevation = 8.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "🏛️ $inst",
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                color = theme.headerText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun CourseHeaderBar(course: String, clientCount: Int, theme: InstColorTheme) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .border(1.5.dp, theme.containerBorder, RoundedCornerShape(8.dp)),
+        color = theme.courseBg,
+        shape = RoundedCornerShape(8.dp),
+        shadowElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "🎓 $course ($clientCount)",
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                color = theme.courseText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -151,10 +230,12 @@ fun ClientsScreen(
     }
 
     var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(ClientFilter.ALL) }
     var showAddDialog by remember { mutableStateOf(false) }
 
     var expandedCardId by remember { mutableStateOf<Int?>(null) }
     var longClickedClient by remember { mutableStateOf<Int?>(null) }
+    var menuClientId by remember { mutableStateOf<Int?>(null) }
 
     var clientToDelete by remember { mutableStateOf<Client?>(null) }
     var clientInUseWarning by remember { mutableStateOf<Client?>(null) }
@@ -162,18 +243,28 @@ fun ClientsScreen(
     var clientPaymentsDialog by remember { mutableStateOf<Client?>(null) }
 
     val filteredClients = viewModel.clients.filter { client ->
-        client.name.contains(searchQuery, ignoreCase = true) ||
+        val matchesSearch = client.name.contains(searchQuery, ignoreCase = true) ||
             client.disciplines.any { d -> d.contains(searchQuery, ignoreCase = true) } ||
             client.institutions.any { inst -> inst.contains(searchQuery, ignoreCase = true) }
+        val matchesFilter = when (activeFilter) {
+            ClientFilter.ALL -> true
+            ClientFilter.OWING -> !client.isPaid()
+            ClientFilter.PAID -> client.isPaid()
+            ClientFilter.NO_PHONE -> client.phones.isEmpty()
+            ClientFilter.NO_INSTITUTION -> client.institutions.isEmpty()
+            ClientFilter.NO_COURSE -> client.institutions.isNotEmpty() && client.hasInstitutionWithoutCourse(viewModel.institutionCourses)
+        }
+        matchesSearch && matchesFilter
     }.sortedWith(compareBy(java.text.Collator.getInstance(Locale("pt", "PT"))) { it.name })
 
-    val groupedClients = remember(filteredClients) {
+    val groupedClients = remember(filteredClients, viewModel.institutionCourses) {
         val map = mutableMapOf<String, MutableMap<String, MutableList<Client>>>()
         filteredClients.forEach { client ->
             val insts = if (client.institutions.isNotEmpty()) client.institutions else listOf("Sem Instituição")
-            val courses = if (client.courses.isNotEmpty()) client.courses else listOf("Geral")
             insts.forEach { inst ->
-                courses.forEach { course ->
+                val coursesForInst = client.coursesForInstitution(inst, viewModel.institutionCourses)
+                val groupCourses = if (coursesForInst.isNotEmpty()) coursesForInst else listOf(Client.NO_COURSE_LABEL)
+                groupCourses.forEach { course ->
                     val courseMap = map.getOrPut(inst) { mutableMapOf() }
                     val clientList = courseMap.getOrPut(course) { mutableListOf() }
                     if (!clientList.any { it.id == client.id }) {
@@ -183,7 +274,8 @@ fun ClientsScreen(
             }
         }
         val collator = java.text.Collator.getInstance(Locale("pt", "PT"))
-        map.toSortedMap(compareBy(collator) { it }).mapValues { (_, courseMap) ->
+        val noInstLabel = "Sem Instituição"
+        map.toSortedMap(compareBy<String> { it == noInstLabel }.thenBy(collator) { it }).mapValues { (_, courseMap) ->
             courseMap.toSortedMap(compareBy(collator) { it }).mapValues { (_, list) ->
                 list.sortedWith(compareBy(collator) { it.name })
             }
@@ -213,105 +305,171 @@ fun ClientsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.CenterStart
+                        .height(42.dp)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    if (searchQuery.isEmpty()) {
-                        Text("Pesquisar cliente...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (searchQuery.isEmpty()) {
+                                Text("Pesquisar cliente, disciplina...", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = LocalTextStyle.current.copy(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Limpar", modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                    )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                IconButton(onClick = onScanQrClick, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onScanQrClick, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Default.Share, contentDescription = "Emparelhar QR", modifier = Modifier.size(20.dp))
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 70.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            val noPhoneCount = remember(viewModel.clients) { viewModel.clients.count { it.phones.isEmpty() } }
+            val noInstCount = remember(viewModel.clients) { viewModel.clients.count { it.institutions.isEmpty() } }
+            val noCourseCount = remember(viewModel.clients, viewModel.institutionCourses) {
+                viewModel.clients.count { it.institutions.isNotEmpty() && it.hasInstitutionWithoutCourse(viewModel.institutionCourses) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (groupedClients.isEmpty()) {
-                    item {
-                        Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                            Text("Nenhum cliente encontrado.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                listOf(ClientFilter.ALL, ClientFilter.OWING, ClientFilter.PAID).forEach { filter ->
+                    FilterChip(
+                        selected = activeFilter == filter,
+                        onClick = { activeFilter = filter },
+                        label = { Text(filter.label, fontSize = 11.sp, maxLines = 1) }
+                    )
+                }
+                VerticalDivider(
+                    modifier = Modifier.height(22.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+                listOf(
+                    ClientFilter.NO_PHONE to noPhoneCount,
+                    ClientFilter.NO_INSTITUTION to noInstCount,
+                    ClientFilter.NO_COURSE to noCourseCount
+                ).forEach { (filter, count) ->
+                    val label = if (count > 0) "${filter.label} ($count)" else filter.label
+                    FilterChip(
+                        selected = activeFilter == filter,
+                        onClick = { activeFilter = filter },
+                        label = { Text(label, fontSize = 11.sp, maxLines = 1) }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+
+            val listState = rememberLazyListState()
+            val density = LocalDensity.current
+            var overlayHeightPx by remember { mutableIntStateOf(0) }
+
+            val headerMetaList = remember(groupedClients) {
+                buildList {
+                    groupedClients.entries.forEachIndexed { instIndex, (inst, courseMap) ->
+                        val coursesList = courseMap.entries.toList()
+                        coursesList.forEachIndexed { courseIndex, (course, clientList) ->
+                            val meta = PinnedHeaderInfo(
+                                instIndex = instIndex,
+                                inst = inst,
+                                course = course,
+                                clientCount = clientList.size
+                            )
+                            val isVeryFirstGroup = instIndex == 0 && courseIndex == 0
+                            if (!isVeryFirstGroup && courseIndex == 0) {
+                                add(meta) // inline institution header
+                            }
+                            if (!isVeryFirstGroup) {
+                                add(meta) // inline course header
+                            }
+                            repeat(clientList.size) {
+                                add(meta) // client card
+                            }
                         }
                     }
-                } else {
-                    groupedClients.entries.forEachIndexed { instIndex, (inst, courseMap) ->
-                        val theme = getInstTheme(instIndex)
+                }
+            }
 
-                        // 1. Sticky Institution Header (Rendered ONCE per institution)
-                        stickyHeader(key = "sticky_inst_$inst") {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
-                                    .border(2.dp, theme.containerBorder, RoundedCornerShape(10.dp)),
-                                color = theme.headerBg,
-                                shape = RoundedCornerShape(10.dp),
-                                shadowElevation = 8.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "🏛️ $inst",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        color = theme.headerText
-                                    )
-                                }
+            val activeHeader by remember(headerMetaList) {
+                derivedStateOf {
+                    if (headerMetaList.isEmpty()) return@derivedStateOf null
+                    val visible = listState.layoutInfo.visibleItemsInfo
+                    val target = visible.firstOrNull { it.offset + it.size > 0 } ?: visible.firstOrNull()
+                    if (target == null) {
+                        headerMetaList.first()
+                    } else {
+                        headerMetaList.getOrNull(target.index) ?: headerMetaList.first()
+                    }
+                }
+            }
+
+            val topOverlayPaddingDp = if (activeHeader != null && overlayHeightPx > 0) {
+                with(density) { overlayHeightPx.toDp() }
+            } else {
+                8.dp
+            }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = topOverlayPaddingDp, bottom = 70.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (groupedClients.isEmpty()) {
+                        item {
+                            Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                Text("Nenhum cliente encontrado.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                    } else {
+                        groupedClients.entries.forEachIndexed { instIndex, (inst, courseMap) ->
+                            val theme = getInstTheme(instIndex)
+                            val coursesList = courseMap.entries.toList()
 
-                        courseMap.forEach { (course, clientList) ->
-                            // 2. Sticky Course Header (Stacked below institution header per course)
-                            stickyHeader(key = "sticky_course_${inst}_$course") {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                                        .border(1.5.dp, theme.containerBorder, RoundedCornerShape(8.dp)),
-                                    color = theme.courseBg,
-                                    shape = RoundedCornerShape(8.dp),
-                                    shadowElevation = 4.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "🎓 $course (${clientList.size})",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = theme.courseText
-                                        )
+                            coursesList.forEachIndexed { courseIndex, (course, clientList) ->
+                                val isVeryFirstGroup = instIndex == 0 && courseIndex == 0
+
+                                if (!isVeryFirstGroup && courseIndex == 0) {
+                                    item(key = "inst_header_$inst") {
+                                        InstitutionHeaderBar(inst = inst, theme = theme)
                                     }
                                 }
-                            }
 
-                            // Client Cards with institution border wrapping
-                            items(clientList, key = { client -> "${inst}_${course}_${client.id}" }) { client ->
+                                if (!isVeryFirstGroup) {
+                                    item(key = "course_header_${inst}_$course") {
+                                        CourseHeaderBar(course = course, clientCount = clientList.size, theme = theme)
+                                    }
+                                }
+
+                                // Client Cards with institution border wrapping
+                                items(clientList, key = { client -> "${inst}_${course}_${client.id}" }) { client ->
                                 val isExpanded = expandedCardId == client.id
 
                                 Surface(
@@ -346,19 +504,24 @@ fun ClientsScreen(
                                                     modifier = Modifier.weight(1f),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    if (client.phones.isEmpty() || client.institutions.isEmpty() || client.courses.isEmpty()) {
+                                                    if (client.phones.isEmpty() || client.institutions.isEmpty() || client.hasInstitutionWithoutCourse(viewModel.institutionCourses)) {
                                                         Text("⚠️", fontSize = 12.sp)
                                                         Spacer(modifier = Modifier.width(4.dp))
                                                     }
 
-                                                    Text(text = client.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                                    Text(text = client.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                                     Spacer(modifier = Modifier.width(6.dp))
-                                                    Icon(
-                                                        imageVector = Icons.Default.ArrowForward,
-                                                        contentDescription = "Seta Direita",
-                                                        tint = Color(0xFF2E7D32),
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
+                                                    IconButton(
+                                                        onClick = { viewModel.navigateTo(Screen.CLIENT_DETAIL, client.id) },
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                                            contentDescription = "Abrir detalhes",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
                                                 }
 
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -368,11 +531,10 @@ fun ClientsScreen(
                                                                 clientToEdit = client
                                                                 longClickedClient = null
                                                             },
-                                                            modifier = Modifier.size(28.dp)
+                                                            modifier = Modifier.size(32.dp)
                                                         ) {
                                                             Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                                         }
-                                                        Spacer(modifier = Modifier.width(4.dp))
                                                         IconButton(
                                                             onClick = {
                                                                 if (client.totalPaid > 0.0) {
@@ -382,7 +544,7 @@ fun ClientsScreen(
                                                                 }
                                                                 longClickedClient = null
                                                             },
-                                                            modifier = Modifier.size(28.dp)
+                                                            modifier = Modifier.size(32.dp)
                                                         ) {
                                                             Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                                                         }
@@ -392,33 +554,91 @@ fun ClientsScreen(
                                                             contentDescription = "Expandir/Colapsar",
                                                             modifier = Modifier.size(18.dp)
                                                         )
+                                                        Box {
+                                                            IconButton(
+                                                                onClick = { menuClientId = if (menuClientId == client.id) null else client.id },
+                                                                modifier = Modifier.size(32.dp)
+                                                            ) {
+                                                                Icon(Icons.Default.MoreVert, contentDescription = "Ações", modifier = Modifier.size(18.dp))
+                                                            }
+                                                            DropdownMenu(
+                                                                expanded = menuClientId == client.id,
+                                                                onDismissRequest = { menuClientId = null }
+                                                            ) {
+                                                                DropdownMenuItem(
+                                                                    text = { Text("Detalhes e Mensagens") },
+                                                                    onClick = {
+                                                                        menuClientId = null
+                                                                        viewModel.navigateTo(Screen.CLIENT_DETAIL, client.id)
+                                                                    }
+                                                                )
+                                                                DropdownMenuItem(
+                                                                    text = { Text("Gerir Pagamentos") },
+                                                                    onClick = {
+                                                                        menuClientId = null
+                                                                        clientPaymentsDialog = client
+                                                                    }
+                                                                )
+                                                                DropdownMenuItem(
+                                                                    text = { Text("Editar Dados") },
+                                                                    onClick = {
+                                                                        menuClientId = null
+                                                                        clientToEdit = client
+                                                                    }
+                                                                )
+                                                                DropdownMenuItem(
+                                                                    text = { Text("Apagar Cliente", color = MaterialTheme.colorScheme.error) },
+                                                                    onClick = {
+                                                                        menuClientId = null
+                                                                        if (client.totalPaid > 0.0) {
+                                                                            clientInUseWarning = client
+                                                                        } else {
+                                                                            clientToDelete = client
+                                                                        }
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
 
                                             if (!isExpanded) {
-                                                val paidPercent = if (client.amountDue > 0.0) ((client.totalPaid / client.amountDue) * 100).toInt() else 0
+                                                val paidRatio = if (client.amountDue > 0.0) (client.totalPaid / client.amountDue).toFloat().coerceIn(0f, 1f) else 0f
+                                                val paidPercent = (paidRatio * 100).toInt()
+                                                LinearProgressIndicator(
+                                                    progress = { paidRatio },
+                                                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                                                    color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                                )
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
-                                                    Text(text = "∑: ${formatCurrency(client.amountDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text(text = "Total: ${formatCurrency(client.amountDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                     Text(text = "Pago: $paidPercent%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                                                     Text(
-                                                        text = "Resto: ${formatCurrency(client.outstanding(), viewModel.maskFinancialInfo)}",
+                                                        text = if (client.isPaid()) "Pago" else "Falta: ${formatCurrency(client.outstanding(), viewModel.maskFinancialInfo)}",
                                                         fontSize = 11.sp,
-                                                        color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                                        color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 }
                                             }
 
                                             if (isExpanded) {
-                                                Text(text = "Insts: ${client.institutions.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                if (client.courses.isNotEmpty()) {
-                                                    Text(text = "Cursos: ${client.courses.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(text = "🏛️ $inst", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                if (course == Client.NO_COURSE_LABEL) {
+                                                    Text(text = "📚 Sem curso associado", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                                } else {
+                                                    Text(text = "📚 $course", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    val displayDisciplines = client.disciplinesForCourse(inst, course, viewModel.institutionCourseDisciplines)
+                                                        .ifEmpty { viewModel.getDisciplinesForCourse(inst, course) }
+                                                    if (displayDisciplines.isNotEmpty()) {
+                                                        Text(text = "📖 ${displayDisciplines.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
                                                 }
-                                                Text(text = "Discs: ${client.disciplines.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                                                 Spacer(modifier = Modifier.height(2.dp))
                                                 val paidPercent = if (client.amountDue > 0.0) ((client.totalPaid / client.amountDue) * 100).toInt() else 0
@@ -458,6 +678,22 @@ fun ClientsScreen(
                                 }
                             }
                         }
+                    }
+                    }
+                }
+
+                activeHeader?.let { header ->
+                    val activeTheme = getInstTheme(header.instIndex)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(bottom = 4.dp)
+                            .onSizeChanged { overlayHeightPx = it.height }
+                    ) {
+                        InstitutionHeaderBar(inst = header.inst, theme = activeTheme)
+                        CourseHeaderBar(course = header.course, clientCount = header.clientCount, theme = activeTheme)
                     }
                 }
             }
@@ -571,8 +807,9 @@ fun ClientsScreen(
                         }
                     }
 
-                    if (phoneError != null) {
-                        Text(phoneError!!, color = MaterialTheme.colorScheme.error, fontSize = 10.sp)
+                    val err = phoneError
+                    if (err != null) {
+                        Text(err, color = MaterialTheme.colorScheme.error, fontSize = 10.sp)
                     }
 
                     if (showNewNumberInput) {
@@ -599,8 +836,8 @@ fun ClientsScreen(
                                     .combinedClickable(
                                         onClick = {},
                                         onLongClick = {
-                                            if (!newNumberEncrypted && addedPhones.any { it.encrypted }) {
-                                                phoneError = "Apenas um número pode ter o cadeado fechado (encriptado) por cliente."
+                                            if (!newNumberEncrypted && addedPhones.count { it.encrypted } >= Client.MAX_ENCRYPTED_PHONES) {
+                                                phoneError = "No máximo ${Client.MAX_ENCRYPTED_PHONES} números podem ter o cadeado fechado (encriptado) por cliente."
                                             } else {
                                                 newNumberEncrypted = !newNumberEncrypted
                                                 phoneError = null
@@ -714,7 +951,11 @@ fun ClientsScreen(
                 Button(
                     onClick = {
                         val chosenInstsList = selectedInstitutions.filter { it.value }.keys.toList()
-                        val chosenCoursesList = selectedCourses.filter { it.value }.keys.map { it.split("::").getOrNull(1) ?: it }.distinct()
+                        val chosenCourseKeys = selectedCourses.filter { it.value }.keys.filter { key ->
+                            val inst = key.substringBefore("::", "")
+                            chosenInstsList.contains(inst)
+                        }.distinct()
+                        val chosenCoursesList = chosenCourseKeys.map { it.split("::").getOrNull(1) ?: it }.distinct()
                         val parsedAmount = parseInputDigits(amountDueInputFormatted)
                         if (name.isBlank()) {
                             errorMessage = "Preencha o nome do cliente."
@@ -724,11 +965,12 @@ fun ClientsScreen(
                             errorMessage = "Selecione pelo menos um curso."
                         } else {
                             val newClient = Client(
-                                id = (viewModel.clients.maxOfOrNull { it.id } ?: 0) + 1,
+                                id = com.mattaatta.model.generateUniqueClientId(viewModel.clients.map { it.id }),
                                 name = name,
                                 phones = addedPhones.map { Phone(it.number, it.encrypted) },
                                 institutions = chosenInstsList,
                                 courses = chosenCoursesList,
+                                courseKeys = chosenCourseKeys,
                                 disciplines = autoDisciplines,
                                 year = "1º Ano",
                                 examDate = LocalDate.now().plusDays(30),
@@ -791,12 +1033,11 @@ fun ClientsScreen(
         var sendSmsReceipt by remember { mutableStateOf(false) } // Default false!
         var routeSimChecked by remember { mutableStateOf(true) } // Default true
         var routeAppDiretoChecked by remember { mutableStateOf(false) }
-        var routeEncryptedChecked by remember { mutableStateOf(false) }
         var routeGatewayChecked by remember { mutableStateOf(false) }
         var showNoPhoneError by remember { mutableStateOf(false) }
         var isHistoryExpanded by remember { mutableStateOf(false) } // Expandable history!
 
-        val anyRouteChecked = routeSimChecked || routeAppDiretoChecked || routeEncryptedChecked || routeGatewayChecked
+        val anyRouteChecked = routeSimChecked || routeAppDiretoChecked || routeGatewayChecked
         LaunchedEffect(anyRouteChecked) {
             if (sendSmsReceipt && !anyRouteChecked) {
                 sendSmsReceipt = false
@@ -1136,6 +1377,14 @@ fun ClientsScreen(
                     }
 
                     val hasPhone = currentClient.phones.isNotEmpty() && currentClient.phones.any { it.number.isNotBlank() }
+                    val smsPermContext = androidx.compose.ui.platform.LocalContext.current
+                    val sendSmsPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                    ) { granted ->
+                        if (!granted) {
+                            viewModel.addLog("⚠️ Permissão SEND_SMS negada. Conceda nas Definições do Android para enviar comprovativos via SIM.")
+                        }
+                    }
 
                     Row(
                         modifier = Modifier
@@ -1144,7 +1393,15 @@ fun ClientsScreen(
                                 if (!sendSmsReceipt && !hasPhone) {
                                     showNoPhoneError = true
                                 } else {
-                                    sendSmsReceipt = !sendSmsReceipt
+                                    val next = !sendSmsReceipt
+                                    sendSmsReceipt = next
+                                    if (next && androidx.core.content.ContextCompat.checkSelfPermission(
+                                            smsPermContext,
+                                            android.Manifest.permission.SEND_SMS
+                                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        sendSmsPermLauncher.launch(android.Manifest.permission.SEND_SMS)
+                                    }
                                 }
                             },
                         verticalAlignment = Alignment.CenterVertically
@@ -1157,6 +1414,13 @@ fun ClientsScreen(
                                     sendSmsReceipt = false
                                 } else {
                                     sendSmsReceipt = checked
+                                    if (checked && androidx.core.content.ContextCompat.checkSelfPermission(
+                                            smsPermContext,
+                                            android.Manifest.permission.SEND_SMS
+                                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        sendSmsPermLauncher.launch(android.Manifest.permission.SEND_SMS)
+                                    }
                                 }
                             }
                         )
@@ -1178,7 +1442,7 @@ fun ClientsScreen(
                             ) {
                                 Checkbox(checked = routeSimChecked, onCheckedChange = { routeSimChecked = it }, modifier = Modifier.scale(0.7f))
                                 Spacer(modifier = Modifier.width(2.dp))
-                                Text("SIM (não criptografada)", fontSize = 11.sp)
+                                Text("SIM", fontSize = 11.sp)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeAppDiretoChecked = !routeAppDiretoChecked },
@@ -1186,15 +1450,7 @@ fun ClientsScreen(
                             ) {
                                 Checkbox(checked = routeAppDiretoChecked, onCheckedChange = { routeAppDiretoChecked = it }, modifier = Modifier.scale(0.7f))
                                 Spacer(modifier = Modifier.width(2.dp))
-                                Text("App Direto", fontSize = 11.sp)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeEncryptedChecked = !routeEncryptedChecked },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = routeEncryptedChecked, onCheckedChange = { routeEncryptedChecked = it }, modifier = Modifier.scale(0.7f))
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text("Criptografada", fontSize = 11.sp)
+                                Text("App", fontSize = 11.sp)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeGatewayChecked = !routeGatewayChecked },
@@ -1233,7 +1489,6 @@ fun ClientsScreen(
                             val selectedRoutes = mutableListOf<Route>()
                             if (routeSimChecked) selectedRoutes.add(Route.SIM)
                             if (routeAppDiretoChecked) selectedRoutes.add(Route.APP_DIRETO)
-                            if (routeEncryptedChecked) selectedRoutes.add(Route.DIRECT_ENCRYPTED)
                             if (routeGatewayChecked) selectedRoutes.add(Route.TWILIO)
 
                             viewModel.addClientPayment(currentClient.id, parsedAmount, paymentCommentInput, sendSmsReceipt, selectedRoutes)
@@ -1342,11 +1597,16 @@ fun ClientsScreen(
                 client.institutions.forEach { inst ->
                     val instCourses = viewModel.institutionCourses[inst] ?: emptyList()
                     instCourses.forEach { course ->
+                        val key = "$inst::$course"
                         val courseDiscs = viewModel.getDisciplinesForCourse(inst, course)
-                        val shouldSelect = client.courses.contains(course) ||
-                            (client.courses.isEmpty() && client.disciplines.any { d -> courseDiscs.contains(d) })
+                        val shouldSelect = if (client.courseKeys.isNotEmpty()) {
+                            client.courseKeys.contains(key)
+                        } else {
+                            client.courses.contains(course) ||
+                                (client.courses.isEmpty() && client.disciplines.any { d -> courseDiscs.contains(d) })
+                        }
                         if (shouldSelect) {
-                            put("$inst::$course", true)
+                            put(key, true)
                         }
                     }
                 }
@@ -1454,8 +1714,8 @@ fun ClientsScreen(
                                                 .combinedClickable(
                                                     onClick = {},
                                                     onLongClick = {
-                                                        if (!addPhoneEncrypted && phoneList.any { it.encrypted }) {
-                                                            editPhoneError = "Apenas um número pode ter o cadeado fechado (encriptado) por cliente."
+                                                        if (!addPhoneEncrypted && phoneList.count { it.encrypted } >= Client.MAX_ENCRYPTED_PHONES) {
+                                                            editPhoneError = "No máximo ${Client.MAX_ENCRYPTED_PHONES} números podem ter o cadeado fechado (encriptado) por cliente."
                                                         } else {
                                                             addPhoneEncrypted = !addPhoneEncrypted
                                                             editPhoneError = null
@@ -1527,8 +1787,9 @@ fun ClientsScreen(
                             }
                         }
 
-                        if (editPhoneError != null) {
-                            Text(editPhoneError!!, color = MaterialTheme.colorScheme.error, fontSize = 10.sp)
+                        val editErr = editPhoneError
+                        if (editErr != null) {
+                            Text(editErr, color = MaterialTheme.colorScheme.error, fontSize = 10.sp)
                         }
 
                         // Flexible Scrollable Box for saved phone numbers (shows up to 3)
@@ -1584,8 +1845,8 @@ fun ClientsScreen(
                                                             .combinedClickable(
                                                                 onClick = {},
                                                                 onLongClick = {
-                                                                    if (!p.encrypted && phoneList.indices.any { i -> i != idx && phoneList[i].encrypted }) {
-                                                                        editPhoneError = "Apenas um número pode ter o cadeado fechado (encriptado) por cliente."
+                                                                    if (!p.encrypted && phoneList.indices.count { i -> i != idx && phoneList[i].encrypted } >= Client.MAX_ENCRYPTED_PHONES) {
+                                                                        editPhoneError = "No máximo ${Client.MAX_ENCRYPTED_PHONES} números podem ter o cadeado fechado (encriptado) por cliente."
                                                                     } else {
                                                                         phoneList[idx] = p.copy(encrypted = !p.encrypted)
                                                                         editPhoneError = null
@@ -1637,8 +1898,8 @@ fun ClientsScreen(
                                                                 .combinedClickable(
                                                                     onClick = {},
                                                                     onLongClick = {
-                                                                        if (!p.encrypted && phoneList.indices.any { i -> i != idx && phoneList[i].encrypted }) {
-                                                                            editPhoneError = "Apenas um número pode ter o cadeado fechado (encriptado) por cliente."
+                                                                        if (!p.encrypted && phoneList.indices.count { i -> i != idx && phoneList[i].encrypted } >= Client.MAX_ENCRYPTED_PHONES) {
+                                                                            editPhoneError = "No máximo ${Client.MAX_ENCRYPTED_PHONES} números podem ter o cadeado fechado (encriptado) por cliente."
                                                                         } else {
                                                                             if (originalPhoneBeforeEdit == null) originalPhoneBeforeEdit = p.copy()
                                                                             phoneList[idx] = p.copy(encrypted = !p.encrypted)
@@ -1782,7 +2043,10 @@ fun ClientsScreen(
                 Button(
                     onClick = {
                         val newInsts = editInstitutions.filter { it.value }.keys.toList()
-                        val newCoursesKeys = editCourses.filter { it.value }.keys.toList()
+                        val newCoursesKeys = editCourses.filter { it.value }.keys.filter { key ->
+                            val inst = key.substringBefore("::", "")
+                            newInsts.contains(inst)
+                        }.distinct()
                         val newCourses = newCoursesKeys.map { key ->
                             val parts = key.split("::")
                             parts.getOrNull(1) ?: key
@@ -1807,6 +2071,7 @@ fun ClientsScreen(
                             phones = phoneList.toList(),
                             institutions = newInsts,
                             courses = newCourses,
+                            courseKeys = newCoursesKeys,
                             disciplines = newDiscs,
                             amountDue = if (parsedAmount > 0.0) parsedAmount else client.amountDue
                         )
@@ -1853,65 +2118,157 @@ fun ClientSelfProfileView(
     viewModel: MainViewModel,
     onSpeak: (String) -> Unit = {}
 ) {
-    val myClient = viewModel.clients.firstOrNull()
+    val activeE2eeLink = viewModel.clientLink
+    val legacyClient: Client? = if (viewModel.clientLinked && viewModel.selectedClientId != null) {
+        viewModel.clients.find { it.id == viewModel.selectedClientId }
+    } else null
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Perfil do Cliente", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
-        if (myClient != null) {
-            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Nome: ${myClient.name}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("Números de Telemóvel: ${myClient.phones.joinToString(", ") { it.number }}", fontSize = 13.sp)
-                    Text("Instituições: ${myClient.institutions.joinToString(", ")}", fontSize = 13.sp)
-                    if (myClient.courses.isNotEmpty()) {
-                        Text("Cursos: ${myClient.courses.joinToString(", ")}", fontSize = 13.sp)
-                    }
-                    Text("Disciplinas: ${myClient.disciplines.joinToString(", ")}", fontSize = 13.sp)
+    val currentClient = viewModel.pairedClientProfile ?: legacyClient
+    val isPaired = activeE2eeLink != null || (viewModel.clientLinked && currentClient != null)
+
+    if (!isPaired) {
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("⏳ Dispositivo Não Emparelhado", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "Esta aplicação ainda não está emparelhada com um operador.\n\nPor favor, aceda a 'Definições' para ler o QR Code do operador ou introduzir o Código SMS de emparelhamento de 10 dígitos.",
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
-            Text("Mensagens Recebidas do Operador:", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            val myMessages = viewModel.messages.filter { it.clientId == myClient.id }
-            LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(myMessages) { msg ->
-                    val routeVal = msg.route
-                    val isEncrypted = routeVal == Route.DIRECT_ENCRYPTED
-                    val decryptedText = if (isEncrypted) viewModel.decryptMessageText(msg.text) else msg.text
-                    val canRead = viewModel.shouldReadMessage(routeVal)
+        }
+        return
+    }
 
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text("Rota: $routeVal ${if (isEncrypted) "🔐 (Encriptada)" else ""}", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                            Text(decryptedText, fontSize = 13.sp)
+    if (currentClient?.blocked == true) {
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("🚫 Conta de Cliente Bloqueada", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.error)
+                    Text("A sua conta de cliente foi bloqueada pelo operador ou pelo Super-Operador.", fontSize = 13.sp, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        return
+    }
 
-                            if (canRead) {
-                                Button(
-                                    onClick = {
-                                        var count = 0
-                                        val rep = viewModel.clientReadRepetitions
-                                        while (count < rep) {
-                                            onSpeak(decryptedText)
-                                            count++
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                                ) {
-                                    Text("Ouvir Mensagem (${viewModel.clientReadRepetitions}x)", fontSize = 12.sp)
-                                }
-                            } else if (routeVal == Route.APP_DIRETO && !viewModel.headsetConnected) {
-                                Text("🎧 Conecte um auricular para ouvir esta mensagem.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Meu Perfil", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = MaterialTheme.colorScheme.primary)
+
+        if (activeE2eeLink != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Vinculado ao Operador (Canal Seguro)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                    viewModel.pairedOperatorLabel?.let { op ->
+                        Text("Operador: ${com.mattaatta.model.maskOperatorLabel(op)}", fontSize = 12.sp)
+                    }
+                    Text("Código de Verificação (SAS): ${activeE2eeLink.sas}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        "Apenas o operador ou Super-Operador pode desvincular este dispositivo.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (currentClient != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(currentClient.name, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    if (currentClient.phones.isNotEmpty()) {
+                        Text(
+                            "Telemóvel(eis): ${currentClient.phones.joinToString(", ") { it.number }}",
+                            fontSize = 13.sp
+                        )
+                    }
+                    if (currentClient.institutions.isNotEmpty()) {
+                        Text("Instituições: ${currentClient.institutions.joinToString(", ")}", fontSize = 13.sp)
+                    }
+                    if (currentClient.courses.isNotEmpty()) {
+                        Text("Cursos: ${currentClient.courses.joinToString(", ")}", fontSize = 13.sp)
+                    }
+                    val displayDisciplines = viewModel.getEffectiveDisciplinesForClient(currentClient)
+                    if (displayDisciplines.isNotEmpty()) {
+                        Text("Disciplinas: ${displayDisciplines.joinToString(", ")}", fontSize = 13.sp)
+                    }
+                    if (currentClient.year.isNotBlank()) {
+                        Text("Ano: ${currentClient.year}", fontSize = 13.sp)
+                    }
+                    Text(
+                        text = com.mattaatta.model.formatClientExamDateText(currentClient.examDate),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+
+            if (!viewModel.hideFinancialInfoInClientApp) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Resumo Financeiro", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                        Text("Total Contratado: ${formatCurrency(currentClient.amountDue)}", fontSize = 13.sp)
+                        Text("Total Pago: ${formatCurrency(currentClient.totalPaid)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = if (currentClient.isPaid()) "Situação: Pago na totalidade" else "Por Pagar: ${formatCurrency(currentClient.outstanding())}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (currentClient.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                        )
                     }
                 }
             }
         } else {
-            Text("Sem perfil de cliente configurado.", fontSize = 14.sp)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("A sincronizar informações do perfil...", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(
+                        "O seu dispositivo foi emparelhado. Os dados do seu perfil aparecerão aqui automaticamente assim que o servidor concluir a sincronização.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
+
+        Text(
+            text = "As mensagens recebidas pela app encontram-se na aba Mensagens.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

@@ -1,18 +1,21 @@
 package com.mattaatta.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mattaatta.ui.screens.*
@@ -27,85 +30,135 @@ fun MattaattaApp(
     onAuthenticateClick: () -> Unit,
     onPickMediaClick: () -> Unit,
     onScanQrClick: () -> Unit,
-    onSpeak: (String) -> Unit
+    onSpeak: (String) -> Unit,
+    onSpeakRepeated: (String, Int) -> Unit = { text, _ -> onSpeak(text) }
 ) {
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    var inboxInitialized by remember { mutableStateOf(false) }
+    val seenMessageIds = remember { mutableSetOf<String>() }
+
+    LaunchedEffect(
+        viewModel.clientInboxMessages,
+        viewModel.isOperatorMode,
+        viewModel.isLocked,
+        viewModel.headsetConnected
+    ) {
+        if (viewModel.isOperatorMode) return@LaunchedEffect
+        val messages = viewModel.clientInboxMessages
+        if (!inboxInitialized) {
+            seenMessageIds.addAll(messages.map { it.id })
+            if (messages.isNotEmpty()) {
+                inboxInitialized = true
+            }
+            return@LaunchedEffect
+        }
+        if (com.mattaatta.service.ClientTtsListenerService.isRunning) {
+            // Quando o serviço em segundo plano está ativo, ele é o leitor principal
+            // para evitar corrida ao marcar mensagens como vistas ou duplicar leitura.
+            seenMessageIds.addAll(messages.map { it.id })
+            return@LaunchedEffect
+        }
+        val unread = messages.filter {
+            it.id !in seenMessageIds && !com.mattaatta.tts.TtsPrefs.isSeen(appContext, it.id)
+        }
+        val newestUnread = unread.maxByOrNull { it.timestamp }
+        if (newestUnread != null && viewModel.shouldReadMessage(newestUnread.route)) {
+            seenMessageIds.addAll(unread.map { it.id })
+            com.mattaatta.tts.TtsPrefs.markAllSeen(appContext, unread.map { it.id })
+            val readableText = if (newestUnread.route == com.mattaatta.model.Route.DIRECT_ENCRYPTED) {
+                viewModel.decryptMessageText(newestUnread.text)
+            } else {
+                newestUnread.text
+            }
+            val readPriority = if (newestUnread.route == com.mattaatta.model.Route.DIRECT_ENCRYPTED) {
+                com.mattaatta.tts.ReadPriority.APP_ENCRYPTED
+            } else {
+                com.mattaatta.tts.ReadPriority.APP
+            }
+            com.mattaatta.tts.TtsSpeaker.speak(
+                context = appContext,
+                text = readableText,
+                repetitions = viewModel.clientReadRepetitions,
+                messageId = newestUnread.id,
+                requireHeadset = true,
+                priority = readPriority
+            )
+        }
+    }
+
     MattaattaTheme {
         if (viewModel.isLocked) {
-            LockScreen(onAuthenticateClick = onAuthenticateClick)
+            LockScreen(
+                onAuthenticateClick = onAuthenticateClick,
+                errorMessage = viewModel.lockErrorMessage
+            )
         } else {
             Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
                 bottomBar = {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        color = NavigationBarDefaults.containerColor,
-                        tonalElevation = NavigationBarDefaults.Elevation
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 4.dp
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val items = if (viewModel.isOperatorMode) {
-                                listOf(
-                                    Triple(Screen.CLIENTS, Icons.Default.Person, "Clientes"),
-                                    Triple(Screen.MESSAGES, Icons.Default.Email, "Mensagens"),
-                                    Triple(Screen.GALLERY, Icons.Default.Add, "Galeria"),
-                                    Triple(Screen.REPORTS, Icons.Default.List, "Relatório"),
-                                    Triple(Screen.SETTINGS, Icons.Default.Settings, "Configurações")
-                                )
-                            } else {
-                                listOf(
-                                    Triple(Screen.CLIENTS, Icons.Default.Person, "Cliente"),
-                                    Triple(Screen.MESSAGES, Icons.Default.Email, "Mensagens"),
-                                    Triple(Screen.GALLERY, Icons.Default.Add, "Galeria"),
-                                    Triple(Screen.SETTINGS, Icons.Default.Settings, "Configurações")
-                                )
-                            }
+                        val items = if (viewModel.isOperatorMode) {
+                            listOf(
+                                Triple(Screen.CLIENTS, Icons.Default.Person, "Clientes"),
+                                Triple(Screen.MESSAGES, Icons.Default.Email, "Mensagens"),
+                                Triple(Screen.GALLERY, Icons.Default.PhotoLibrary, "Galeria"),
+                                Triple(Screen.REPORTS, Icons.AutoMirrored.Filled.List, "Relatórios"),
+                                Triple(Screen.SETTINGS, Icons.Default.Settings, "Definições")
+                            )
+                        } else {
+                            listOf(
+                                Triple(Screen.CLIENTS, Icons.Default.Person, "Meu Perfil"),
+                                Triple(Screen.MESSAGES, Icons.Default.Email, "Mensagens"),
+                                Triple(Screen.REPORTS, Icons.AutoMirrored.Filled.List, "Relatório"),
+                                Triple(Screen.SETTINGS, Icons.Default.Settings, "Definições")
+                            )
+                        }
 
-                            for ((screen, icon, label) in items) {
-                                val selected = viewModel.currentScreen == screen
-                                val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clickable { viewModel.navigateTo(screen) }
-                                        .padding(vertical = 2.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    CompositionLocalProvider(LocalContentColor provides color) {
-                                        Box {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = label,
-                                                modifier = Modifier.size(16.dp),
-                                                tint = color
-                                            )
-                                            if (screen == Screen.REPORTS && viewModel.getUndeliveredEncryptedMessages().isNotEmpty()) {
-                                                Badge(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .size(6.dp),
-                                                    containerColor = MaterialTheme.colorScheme.error
-                                                )
+                        val undeliveredCount = viewModel.getUndeliveredEncryptedMessages().size
+
+                        for ((screen, icon, label) in items) {
+                            val selected = viewModel.currentScreen == screen ||
+                                (screen == Screen.CLIENTS && viewModel.currentScreen == Screen.CLIENT_DETAIL)
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { viewModel.navigateTo(screen) },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (screen == Screen.REPORTS && undeliveredCount > 0) {
+                                                Badge(containerColor = MaterialTheme.colorScheme.error) {
+                                                    Text("$undeliveredCount", fontSize = 9.sp)
+                                                }
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(1.dp))
-                                        Text(
-                                            text = label,
-                                            fontSize = 8.sp,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            color = color
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
-                                }
-                            }
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
                         }
                     }
                 }
@@ -113,10 +166,10 @@ fun MattaattaApp(
                 Box(modifier = Modifier.padding(padding)) {
                     when (viewModel.currentScreen) {
                         Screen.CLIENTS -> ClientsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick, onSpeak = onSpeak)
-                        Screen.MESSAGES -> MessagesScreen(viewModel = viewModel)
+                        Screen.MESSAGES -> MessagesScreen(viewModel = viewModel, onSpeak = onSpeak, onSpeakRepeated = onSpeakRepeated)
                         Screen.GALLERY -> GalleryScreen(viewModel = viewModel, onPickMediaClick = onPickMediaClick)
                         Screen.REPORTS -> ReportsScreen(viewModel = viewModel)
-                        Screen.SETTINGS -> SettingsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick)
+                        Screen.SETTINGS -> SettingsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick, onSpeakRepeated = onSpeakRepeated)
                         Screen.CLIENT_DETAIL -> ClientDetailScreen(viewModel = viewModel, onSpeak = onSpeak)
                     }
                 }
