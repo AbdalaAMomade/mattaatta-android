@@ -137,9 +137,11 @@ data class Client(
     val link: ClientLink? = null,
     val pendingInvite: PendingInvite? = null,
     val blocked: Boolean = false,
-    val pairingSmsCode: String = ""
+    val pairingSmsCode: String = "",
+    val active: Boolean = true,
+    val email: String = ""
 ) {
-    val totalPaid: Double get() = if (payments.isNotEmpty()) payments.sumOf { it.amount } else amountPaid
+    val totalPaid: Double get() = maxOf(0.0, if (payments.isNotEmpty()) payments.sumOf { it.amount } else amountPaid)
     fun anyEncrypted(): Boolean = phones.any { it.encrypted }
     fun outstanding(): Double = maxOf(0.0, amountDue - totalPaid)
     fun isPaid(): Boolean = outstanding() <= 0.001
@@ -203,7 +205,8 @@ data class Message(
     val sentByOperator: Boolean,
     val timestamp: Long,
     val route: Route,
-    val delivered: Boolean
+    val delivered: Boolean,
+    val retryOfMessageId: String? = null
 )
 
 data class ScheduledMessage(
@@ -272,3 +275,170 @@ data class ResendMessageRequest(
     val sendToAllPhones: Boolean = true,
     val encrypt: Boolean = false
 )
+
+data class ProfileAdditionPayload(
+    val email: String? = null,
+    val phones: List<Phone> = emptyList(),
+    val institutions: List<String> = emptyList(),
+    val courses: List<String> = emptyList(),
+    val courseKeys: List<String> = emptyList(),
+    val disciplines: List<String> = emptyList(),
+    val allowUpdateExisting: Boolean = false,
+    val allowAddNew: Boolean = true
+)
+
+data class ProfileUpdateRequest(
+    val id: String,
+    val source: String, // "CHANNEL" | "INTAKE"
+    val channelId: String? = null,
+    val intakeId: String? = null,
+    val clientId: Int? = null,
+    val status: String = "PENDING", // "PENDING" | "APPROVED" | "REJECTED"
+    val createdAtMs: Long = 0L,
+    val reviewedAtMs: Long? = null,
+    val reviewNote: String? = null,
+    val payload: ProfileAdditionPayload? = null
+)
+
+data class PendingIntakeInvite(
+    val intakeId: String,
+    val targetClientId: Int?,
+    val opSecret: String,
+    val opPub: String,
+    val expiresMs: Long,
+    val code: String
+)
+
+private val EMAIL_REGEX = Regex("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$")
+
+fun isValidOptionalEmail(email: String?): Boolean {
+    val clean = email?.trim().orEmpty()
+    return clean.isEmpty() || (clean.length <= 160 && EMAIL_REGEX.matches(clean))
+}
+
+/**
+ * Validates and sanitizes a client-submitted profile addition payload (allowlist only).
+ * Returns null if the email is invalid or if there are no valid additions at all.
+ */
+fun validateProfileAdditionPayload(raw: ProfileAdditionPayload): ProfileAdditionPayload? {
+    val cleanEmail = raw.email?.trim()?.takeIf { it.isNotEmpty() }
+    if (cleanEmail != null && !isValidOptionalEmail(cleanEmail)) return null
+
+    val cleanPhones = raw.phones
+        .map { Phone(number = it.number.trim(), encrypted = false) }
+        .filter { it.number.replace(Regex("[^0-9+]"), "").length >= 6 && it.number.length <= 30 }
+        .distinctBy { it.number.replace(Regex("\\s+"), "") }
+        .take(5)
+
+    val cleanInsts = raw.institutions
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it.length <= 120 }
+        .distinct()
+        .take(10)
+
+    val cleanCourses = raw.courses
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it.length <= 120 }
+        .distinct()
+        .take(10)
+
+    val cleanCourseKeys = raw.courseKeys
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it.contains("::") && it.length <= 240 }
+        .distinct()
+        .take(10)
+
+    val cleanDiscs = raw.disciplines
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it.length <= 120 }
+        .distinct()
+        .take(30)
+
+    val hasAny = cleanEmail != null ||
+        cleanPhones.isNotEmpty() ||
+        cleanInsts.isNotEmpty() ||
+        cleanCourses.isNotEmpty() ||
+        cleanCourseKeys.isNotEmpty() ||
+        cleanDiscs.isNotEmpty()
+
+    if (!hasAny && !raw.allowUpdateExisting) return null
+
+    return ProfileAdditionPayload(
+        email = cleanEmail,
+        phones = cleanPhones,
+        institutions = cleanInsts,
+        courses = cleanCourses,
+        courseKeys = cleanCourseKeys,
+        disciplines = cleanDiscs,
+        allowUpdateExisting = raw.allowUpdateExisting,
+        allowAddNew = raw.allowAddNew
+    )
+}
+
+/**
+ * Strictly add-only merge: never removes or overwrites existing phones, institutions,
+ * courses, courseKeys, disciplines, or any financial/administrative fields.
+ */
+fun applyProfileAdditions(client: Client, addition: ProfileAdditionPayload): Client {
+    val clean = validateProfileAdditionPayload(addition) ?: return client
+
+    val mergedEmail = if (!clean.email.isNullOrBlank()) clean.email else client.email
+
+    val existingPhoneKeys = client.phones.map { it.number.replace(Regex("\\s+"), "") }.toSet()
+    val newPhones = clean.phones.filter { it.number.replace(Regex("\\s+"), "") !in existingPhoneKeys }
+
+    return client.copy(
+        email = mergedEmail,
+        phones = client.phones + newPhones,
+        institutions = (client.institutions + clean.institutions).distinct(),
+        courses = (client.courses + clean.courses).distinct(),
+        courseKeys = (client.courseKeys + clean.courseKeys).distinct(),
+        disciplines = (client.disciplines + clean.disciplines).distinct()
+    )
+}
+
+/**
+ * Applies a client-proposed profile change respecting the chosen mode flags:
+ * - allowUpdateExisting=false, allowAddNew=true  -> strictly add-only
+ * - allowUpdateExisting=true,  allowAddNew=false -> only edit/remove existing items
+ * - allowUpdateExisting=true,  allowAddNew=true  -> edit, remove, and add items
+ * Financial and administrative fields are NEVER touched.
+ */
+fun applyProfileChange(client: Client, raw: ProfileAdditionPayload): Client {
+    val clean = validateProfileAdditionPayload(raw) ?: return client
+    if (!clean.allowUpdateExisting && clean.allowAddNew) {
+        return applyProfileAdditions(client, clean)
+    }
+    if (!clean.allowUpdateExisting && !clean.allowAddNew) {
+        return client
+    }
+
+    val existingPhoneMap = client.phones.associateBy { it.number.replace(Regex("\\s+"), "") }
+    val updatedEmail = clean.email.orEmpty()
+
+    if (clean.allowAddNew) {
+        val mergedPhones = clean.phones.map { p ->
+            existingPhoneMap[p.number.replace(Regex("\\s+"), "")] ?: p
+        }
+        return client.copy(
+            email = updatedEmail,
+            phones = mergedPhones,
+            institutions = clean.institutions,
+            courses = clean.courses,
+            courseKeys = clean.courseKeys,
+            disciplines = clean.disciplines
+        )
+    } else {
+        // Edit/remove existing only (cannot add items not already on client)
+        val filteredPhones = clean.phones
+            .mapNotNull { p -> existingPhoneMap[p.number.replace(Regex("\\s+"), "")] }
+        return client.copy(
+            email = if (client.email.isNotBlank() || updatedEmail.isEmpty()) updatedEmail else client.email,
+            phones = filteredPhones,
+            institutions = clean.institutions.filter { it in client.institutions },
+            courses = clean.courses.filter { it in client.courses },
+            courseKeys = clean.courseKeys.filter { it in client.courseKeys },
+            disciplines = clean.disciplines.filter { it in client.disciplines }
+        )
+    }
+}

@@ -151,14 +151,24 @@ fun MessagesScreen(
     var selectedDraftIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedScheduledIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedPendingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
     var showResendDialog by remember { mutableStateOf(false) }
+    var quickResendMessage by remember { mutableStateOf<Message?>(null) }
     var viewDraftDialog by remember { mutableStateOf<MessageDraft?>(null) }
     var viewMessageDialog by remember { mutableStateOf<Message?>(null) }
     var scheduledToDelete by remember { mutableStateOf<ScheduledMessage?>(null) }
     var reviewScheduled by remember { mutableStateOf<ScheduledMessage?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    val pagerState = rememberPagerState(pageCount = { 3 })
+    LaunchedEffect(viewModel.lastBatchResendEventId) {
+        val summary = viewModel.lastBatchResendSummary
+        if (viewModel.lastBatchResendEventId > 0 && !summary.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(summary)
+        }
+    }
+
+    val pagerState = rememberPagerState(pageCount = { 4 })
     val coroutineScope = rememberCoroutineScope()
 
     fun clearSelection() {
@@ -166,6 +176,7 @@ fun MessagesScreen(
         selectedDraftIds = emptySet()
         selectedMessageIds = emptySet()
         selectedScheduledIds = emptySet()
+        selectedPendingIds = emptySet()
         showBulkDeleteConfirm = false
         showResendDialog = false
     }
@@ -190,15 +201,22 @@ fun MessagesScreen(
         msg.text.contains(searchQuery, ignoreCase = true)
     }
 
+    val undeliveredMessages = viewModel.getUndeliveredMessages()
+    val filteredPendingMessages = undeliveredMessages.filter { msg ->
+        msg.text.contains(searchQuery, ignoreCase = true)
+    }
+
     val activeTabVisibleIds: List<String> = when (pagerState.currentPage) {
         0 -> viewModel.messageDrafts.map { it.id }
         1 -> filteredMessages.map { it.id }
-        else -> viewModel.scheduledMessages.map { it.id }
+        2 -> viewModel.scheduledMessages.map { it.id }
+        else -> filteredPendingMessages.map { it.id }
     }
     val activeSelectedIds: Set<String> = when (pagerState.currentPage) {
         0 -> selectedDraftIds.intersect(activeTabVisibleIds.toSet())
         1 -> selectedMessageIds.intersect(activeTabVisibleIds.toSet())
-        else -> selectedScheduledIds.intersect(activeTabVisibleIds.toSet())
+        2 -> selectedScheduledIds.intersect(activeTabVisibleIds.toSet())
+        else -> selectedPendingIds.intersect(activeTabVisibleIds.toSet())
     }
     val allActiveSelected = activeTabVisibleIds.isNotEmpty() && activeSelectedIds.size == activeTabVisibleIds.size
 
@@ -214,16 +232,22 @@ fun MessagesScreen(
         selectedScheduledIds = if (id in selectedScheduledIds) selectedScheduledIds - id else selectedScheduledIds + id
     }
 
+    fun togglePendingSelection(id: String) {
+        selectedPendingIds = if (id in selectedPendingIds) selectedPendingIds - id else selectedPendingIds + id
+    }
+
     fun toggleSelectAllActive() {
         val target = if (allActiveSelected) emptySet() else activeTabVisibleIds.toSet()
         when (pagerState.currentPage) {
             0 -> selectedDraftIds = target
             1 -> selectedMessageIds = target
-            else -> selectedScheduledIds = target
+            2 -> selectedScheduledIds = target
+            else -> selectedPendingIds = target
         }
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (viewModel.isOperatorMode) {
                 FloatingActionButton(
@@ -424,7 +448,10 @@ fun MessagesScreen(
                     }
                 }
             } else {
-                TabRow(selectedTabIndex = pagerState.currentPage) {
+                ScrollableTabRow(
+                    selectedTabIndex = pagerState.currentPage,
+                    edgePadding = 0.dp
+                ) {
                     Tab(
                         selected = pagerState.currentPage == 0,
                         onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
@@ -439,6 +466,26 @@ fun MessagesScreen(
                         selected = pagerState.currentPage == 2,
                         onClick = { coroutineScope.launch { pagerState.animateScrollToPage(2) } },
                         text = { Text("Agendadas (${viewModel.scheduledMessages.size})", fontSize = 11.sp, maxLines = 1) }
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 3,
+                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(3) } },
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Pendentes",
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    color = if (undeliveredMessages.isNotEmpty()) MaterialTheme.colorScheme.error else LocalContentColor.current
+                                )
+                                if (undeliveredMessages.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Badge(containerColor = MaterialTheme.colorScheme.error) {
+                                        Text("${undeliveredMessages.size}", fontSize = 9.sp)
+                                    }
+                                }
+                            }
+                        }
                     )
                 }
                 if (selectionMode) {
@@ -483,7 +530,7 @@ fun MessagesScreen(
                                         fontSize = 11.sp
                                     )
                                 }
-                                if (pagerState.currentPage == 1) {
+                                if (pagerState.currentPage == 1 || pagerState.currentPage == 3) {
                                     IconButton(
                                         onClick = { showResendDialog = true },
                                         enabled = activeSelectedIds.isNotEmpty(),
@@ -772,6 +819,164 @@ fun MessagesScreen(
                                                     ) {
                                                         Text("Cancelar", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                                                     }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    3 -> {
+                        // Pendentes Subtab
+                        if (filteredPendingMessages.isEmpty() && viewModel.lastResendSummary == null) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("Nenhuma mensagem pendente de entrega.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 70.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (undeliveredMessages.isNotEmpty() || viewModel.lastResendSummary != null) {
+                                    item(key = "pending_header_card") {
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = if (undeliveredMessages.isNotEmpty()) {
+                                                    MaterialTheme.colorScheme.errorContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                }
+                                            )
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                if (undeliveredMessages.isNotEmpty()) {
+                                                    Text(
+                                                        "⚠️ ${undeliveredMessages.size} Mensagem(ns) Pendente(s) de Entrega",
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp,
+                                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                                    )
+                                                    Text(
+                                                        "Pode reenviar todas agora ou individualmente. Apenas mensagens efetivamente entregues saem desta lista.",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                                    )
+                                                    Button(
+                                                        onClick = { viewModel.resendUndeliveredMessages() },
+                                                        enabled = !viewModel.isResendingUndeliveredEncrypted,
+                                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                                        modifier = Modifier.height(34.dp),
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                                    ) {
+                                                        Text(
+                                                            if (viewModel.isResendingUndeliveredEncrypted) "A reenviar..." else "Reenviar Todas",
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
+                                                }
+                                                viewModel.lastResendSummary?.let { summary ->
+                                                    Text(
+                                                        text = summary,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (undeliveredMessages.isNotEmpty()) {
+                                                            MaterialTheme.colorScheme.onErrorContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                items(filteredPendingMessages, key = { it.id }) { msg ->
+                                    val client = viewModel.clients.find { it.id == msg.clientId }
+                                    val clientName = client?.name ?: "ID #${msg.clientId}"
+                                    val routeLabel = when (msg.route) {
+                                        Route.SIM -> "SIM"
+                                        Route.APP_DIRETO -> "App"
+                                        Route.DIRECT_ENCRYPTED -> "App Encriptada"
+                                        Route.TWILIO -> "Gateway"
+                                        else -> msg.route.name
+                                    }
+                                    val isSelected = selectionMode && msg.id in selectedPendingIds
+
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (selectionMode) {
+                                                        togglePendingSelection(msg.id)
+                                                    } else {
+                                                        viewMessageDialog = msg
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (!selectionMode) {
+                                                        selectionMode = true
+                                                        selectedPendingIds = setOf(msg.id)
+                                                    } else {
+                                                        togglePendingSelection(msg.id)
+                                                    }
+                                                }
+                                            ),
+                                        colors = if (isSelected) {
+                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                                        } else {
+                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                        },
+                                        elevation = CardDefaults.cardElevation(2.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "$clientName • $routeLabel",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = msg.text,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = sdf.format(Date(msg.timestamp)),
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (selectionMode) {
+                                                Checkbox(
+                                                    checked = isSelected,
+                                                    onCheckedChange = { togglePendingSelection(msg.id) }
+                                                )
+                                            } else {
+                                                TextButton(
+                                                    onClick = { viewModel.resendUndeliveredMessages(messageId = msg.id) },
+                                                    enabled = !viewModel.isResendingUndeliveredEncrypted
+                                                ) {
+                                                    Text("Reenviar", fontSize = 11.sp)
                                                 }
                                             }
                                         }
@@ -1558,6 +1763,9 @@ fun MessagesScreen(
                     Text("Cliente: $clientName ($phoneNum)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Text("Data/Hora: $formattedDate", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Rota: ${msg.route} • ${if (msg.delivered) "Entregue" else "Pendente"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (msg.retryOfMessageId != null) {
+                        Text("↻ Reenvio de mensagem anterior", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Mensagem:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     Surface(
@@ -1570,17 +1778,40 @@ fun MessagesScreen(
                 }
             },
             confirmButton = {
+                Button(onClick = {
+                    quickResendMessage = msg
+                    viewMessageDialog = null
+                }) {
+                    Text("Reenviar")
+                }
+            },
+            dismissButton = {
                 TextButton(onClick = { viewMessageDialog = null }) {
                     Text("Fechar")
                 }
-            },
-            dismissButton = {}
+            }
         )
     }
 
-    // Resend Selected Sent Messages Dialog
-    if (showResendDialog && pagerState.currentPage == 1) {
-        val selectedMessages = viewModel.messages.filter { it.id in selectedMessageIds }
+    // Quick Single-Message Resend Dialog (1 tap from Sent Message Details)
+    quickResendMessage?.let { msg ->
+        ResendMessagesDialog(
+            messages = listOf(msg),
+            viewModel = viewModel,
+            allRoutes = allRoutes,
+            routeLabels = routeLabels,
+            onDismiss = { quickResendMessage = null },
+            onConfirm = { requests ->
+                viewModel.resendMessages(requests)
+                quickResendMessage = null
+            }
+        )
+    }
+
+    // Resend Selected Sent / Pending Messages Dialog
+    if (showResendDialog && (pagerState.currentPage == 1 || pagerState.currentPage == 3)) {
+        val targetIds = if (pagerState.currentPage == 3) selectedPendingIds else selectedMessageIds
+        val selectedMessages = viewModel.messages.filter { it.id in targetIds }
         if (selectedMessages.isNotEmpty()) {
             ResendMessagesDialog(
                 messages = selectedMessages,
@@ -1604,7 +1835,8 @@ fun MessagesScreen(
         val confirmText = when (pagerState.currentPage) {
             0 -> "Deseja realmente apagar $count rascunho(s) de mensagem selecionado(s)?"
             1 -> "Deseja realmente apagar $count mensagem(ns) enviada(s) selecionada(s)?"
-            else -> "Deseja realmente cancelar e apagar $count mensagem(ns) agendada(s) selecionada(s)?"
+            2 -> "Deseja realmente cancelar e apagar $count mensagem(ns) agendada(s) selecionada(s)?"
+            else -> "Deseja realmente apagar $count mensagem(ns) pendente(s) selecionada(s)?"
         }
         AlertDialog(
             onDismissRequest = { showBulkDeleteConfirm = false },
@@ -1616,7 +1848,7 @@ fun MessagesScreen(
                         val idsToDelete = activeSelectedIds
                         when (pagerState.currentPage) {
                             0 -> viewModel.removeMessageDrafts(idsToDelete)
-                            1 -> viewModel.deleteMessages(idsToDelete)
+                            1, 3 -> viewModel.deleteMessages(idsToDelete)
                             else -> viewModel.deleteScheduledMessages(idsToDelete)
                         }
                         clearSelection()
@@ -1659,7 +1891,7 @@ private fun ResendMessagesDialog(
     }
     // "__ALL__" = todos os números, "__FIRST__" = primeiro número, ou um número específico (quando singleClient != null)
     var globalPhoneMode by remember { mutableStateOf("__ALL__") }
-    var globalEncrypt by remember { mutableStateOf(false) }
+    var globalEncrypt by remember { mutableStateOf(viewModel.lastEncryptEnabled) }
 
     // Per-message config state
     val perMsgRoutes = remember(messages) {
@@ -1806,7 +2038,6 @@ private fun ResendMessagesDialog(
                                     .fillMaxWidth()
                                     .clickable {
                                         globalPhoneMode = "__ALL__"
-                                        globalEncrypt = false
                                     },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1814,7 +2045,6 @@ private fun ResendMessagesDialog(
                                     selected = globalPhoneMode == "__ALL__",
                                     onClick = {
                                         globalPhoneMode = "__ALL__"
-                                        globalEncrypt = false
                                     }
                                 )
                                 Text("Todos os números de cada cliente", fontSize = 12.sp)
@@ -1888,6 +2118,14 @@ private fun ResendMessagesDialog(
                             val c = clientsById[msg.clientId]
                             viewModel.isEncryptedMessagePayload(msg.text) &&
                                 viewModel.resolvePlainTextForResend(msg.text, c?.link?.key) == null
+                        }
+                        val alreadyDeliveredCount = messages.count { it.delivered }
+                        if (alreadyDeliveredCount > 0) {
+                            Text(
+                                text = "ℹ️ $alreadyDeliveredCount mensagem(ns) já constam como entregues. Reenviar criará uma nova tentativa.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         if (unlinkedCount > 0) {
                             Text(
@@ -2052,7 +2290,12 @@ private fun ResendMessagesDialog(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
-                        onClick = { onConfirm(currentRequests) },
+                        onClick = {
+                            if (configMode == 0) {
+                                viewModel.updateLastEncryptEnabled(globalEncrypt)
+                            }
+                            onConfirm(currentRequests)
+                        },
                         enabled = hasValidRouteSelection
                     ) {
                         Text("Reenviar (${messages.size})")

@@ -359,4 +359,36 @@ class ModelsAndBackupTest {
         val sorted = com.mattaatta.tts.SmsTtsParser.sortQueue(listOf(sms, appPlain, appEncLate, smsEnc, appEncEarly))
         assertEquals(listOf("ae1", "ae2", "a1", "se1", "s1"), sorted.map { it.messageId })
     }
+
+    @Test
+    fun clientRefundReducesTotalPaidAndClampsAtZero() {
+        val client = Client(
+            id = 99,
+            name = "Teste Devolução",
+            phones = listOf(Phone("+258840000000", encrypted = false)),
+            institutions = listOf("UEM"),
+            disciplines = listOf("Matemática"),
+            year = "1º Ano",
+            examDate = LocalDate.of(2026, 12, 30),
+            amountDue = 5000.0,
+            amountPaid = 0.0,
+            results = "Pendente",
+            playerHasCamera = false,
+            phoneReachable = true,
+            earphoneConnected = false,
+            galleryConsent = false,
+            payments = listOf(
+                PaymentInstallment("p1", 3000.0, 1000L),
+                PaymentInstallment("r1", -1200.0, 2000L)
+            ),
+            active = false
+        )
+        assertEquals(1800.0, client.totalPaid, 0.001)
+        assertFalse(client.active)
+
+        val fullyRefunded = client.copy(
+            payments = client.payments + PaymentInstallment("r2", -5000.0, 3000L)
+        )
+        assertEquals(0.0, fullyRefunded.totalPaid, 0.001)
+    }
 }

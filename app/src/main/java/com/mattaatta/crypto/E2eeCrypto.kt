@@ -29,12 +29,18 @@ data class PairingInviteUri(
     val opPubB64: String
 )
 
+data class ProfileIntakeInviteUri(
+    val intakeId: String,
+    val opPubB64: String
+)
+
 object E2eeCrypto {
     private const val CURVE = "secp256r1"
     private const val CIPHER_PREFIX = "e2e.v1."
     private const val GCM_IV_LEN = 12
     private const val GCM_TAG_BITS = 128
     private const val QR_PREFIX = "mattaatta://pair?"
+    private const val INTAKE_QR_PREFIX = "mattaatta://intake?"
 
     private val b64Enc = Base64.getUrlEncoder().withoutPadding()
     private val b64Dec = Base64.getUrlDecoder()
@@ -159,6 +165,27 @@ object E2eeCrypto {
         if (opPub.isBlank()) return null
 
         return PairingInviteUri(inviteId = inviteId, channelId = channelId, opPubB64 = opPub)
+    }
+
+    fun buildIntakeUri(intakeId: String, opPubB64: String): String =
+        "${INTAKE_QR_PREFIX}v=1&i=$intakeId&pub=$opPubB64"
+
+    fun parseIntakeUri(raw: String): ProfileIntakeInviteUri? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith(INTAKE_QR_PREFIX)) return null
+        val query = trimmed.removePrefix(INTAKE_QR_PREFIX)
+        val params = query.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) null else pair.substring(0, idx) to pair.substring(idx + 1)
+        }.toMap()
+
+        if (params["v"] != "1") return null
+        val intakeId = params["i"] ?: return null
+        val opPub = params["pub"] ?: return null
+        if (!intakeId.matches(Regex("^p[0-9a-f]{32}$"))) return null
+        if (opPub.isBlank()) return null
+
+        return ProfileIntakeInviteUri(intakeId = intakeId, opPubB64 = opPub)
     }
 
     private fun hkdfExtract(salt: ByteArray, ikm: ByteArray): ByteArray {

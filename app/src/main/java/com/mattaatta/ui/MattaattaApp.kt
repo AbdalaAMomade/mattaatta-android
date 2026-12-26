@@ -117,7 +117,7 @@ fun MattaattaApp(
                             )
                         }
 
-                        val undeliveredCount = viewModel.getUndeliveredEncryptedMessages().size
+                        val undeliveredCount = if (viewModel.isOperatorMode) viewModel.getUndeliveredMessages().size else 0
 
                         for ((screen, icon, label) in items) {
                             val selected = viewModel.currentScreen == screen ||
@@ -128,7 +128,7 @@ fun MattaattaApp(
                                 icon = {
                                     BadgedBox(
                                         badge = {
-                                            if (screen == Screen.REPORTS && undeliveredCount > 0) {
+                                            if (screen == Screen.MESSAGES && undeliveredCount > 0) {
                                                 Badge(containerColor = MaterialTheme.colorScheme.error) {
                                                     Text("$undeliveredCount", fontSize = 9.sp)
                                                 }

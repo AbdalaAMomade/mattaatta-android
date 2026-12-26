@@ -33,7 +33,9 @@ data class ClientEntity(
     val galleryConsent: Boolean,
     val linkJson: String?,
     val pendingInviteJson: String?,
-    val paymentsJson: String?
+    val paymentsJson: String?,
+    val active: Boolean = true,
+    val email: String = ""
 ) {
     fun toDomain(): Client {
         val gson = Gson()
@@ -69,7 +71,9 @@ data class ClientEntity(
             galleryConsent = galleryConsent,
             payments = paymentsList,
             link = linkObj,
-            pendingInvite = inviteObj
+            pendingInvite = inviteObj,
+            active = active,
+            email = email
         )
     }
 
@@ -95,7 +99,9 @@ data class ClientEntity(
                 galleryConsent = client.galleryConsent,
                 linkJson = client.link?.let { gson.toJson(it) },
                 pendingInviteJson = client.pendingInvite?.let { gson.toJson(it) },
-                paymentsJson = gson.toJson(client.payments)
+                paymentsJson = gson.toJson(client.payments),
+                active = client.active,
+                email = client.email
             )
         }
     }
@@ -109,7 +115,8 @@ data class MessageEntity(
     val sentByOperator: Boolean,
     val timestamp: Long,
     val route: String,
-    val delivered: Boolean
+    val delivered: Boolean,
+    val retryOfMessageId: String? = null
 ) {
     fun toDomain(): Message {
         val r = try { Route.valueOf(route) } catch (e: Exception) { Route.APP_DIRETO }
@@ -120,7 +127,8 @@ data class MessageEntity(
             sentByOperator = sentByOperator,
             timestamp = timestamp,
             route = r,
-            delivered = delivered
+            delivered = delivered,
+            retryOfMessageId = retryOfMessageId
         )
     }
 
@@ -133,7 +141,8 @@ data class MessageEntity(
                 sentByOperator = msg.sentByOperator,
                 timestamp = msg.timestamp,
                 route = msg.route.name,
-                delivered = msg.delivered
+                delivered = msg.delivered,
+                retryOfMessageId = msg.retryOfMessageId
             )
         }
     }
@@ -172,7 +181,7 @@ interface MessageDao {
     suspend fun deleteMessages(msgIds: List<String>)
 }
 
-@Database(entities = [ClientEntity::class, MessageEntity::class], version = 6, exportSchema = false)
+@Database(entities = [ClientEntity::class, MessageEntity::class], version = 9, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun clientDao(): ClientDao
     abstract fun messageDao(): MessageDao
@@ -187,6 +196,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN retryOfMessageId TEXT DEFAULT NULL")
+            }
+        }
+
+        private val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE clients ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        private val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE clients ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -194,7 +221,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "mattaatta_database"
                 )
-                    .addMigrations(MIGRATION_5_6)
+                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build()
                 INSTANCE = instance
                 instance

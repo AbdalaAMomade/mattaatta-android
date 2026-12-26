@@ -103,6 +103,7 @@ class ClientRepository(private val database: AppDatabase) {
         fun toFirestoreMap(client: Client): Map<String, Any?> = mapOf(
             "id" to client.id,
             "name" to client.name,
+            "email" to client.email,
             "phones" to client.phones.map { mapOf("number" to it.number, "encrypted" to it.encrypted) },
             "institutions" to client.institutions,
             "courses" to client.courses,
@@ -211,7 +212,8 @@ class ClientRepository(private val database: AppDatabase) {
                     payments = payments,
                     link = link,
                     pendingInvite = invite,
-                    blocked = doc.getBoolean("blocked") ?: false
+                    blocked = doc.getBoolean("blocked") ?: false,
+                    email = doc.getString("email") ?: ""
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to parse client document ${doc.id}", e)

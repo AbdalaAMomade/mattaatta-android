@@ -237,6 +237,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun buildChannelProfileMap(client: Client): Map<String, Any?> = mapOf(
         "id" to client.id,
         "name" to client.name,
+        "email" to client.email,
         "phones" to client.phones.map { mapOf("number" to it.number, "encrypted" to it.encrypted) },
         "institutions" to client.institutions,
         "courses" to client.courses,
@@ -251,7 +252,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         "playerHasCamera" to client.playerHasCamera,
         "galleryConsent" to client.galleryConsent,
         "blocked" to client.blocked,
-        "operatorEmail" to (currentOperatorEmail ?: "")
+        "operatorEmail" to (currentOperatorEmail ?: ""),
+        "catalogSnapshot" to buildSanitizedCatalogMap()
+    )
+
+    private fun buildSanitizedCatalogMap(): Map<String, Any?> = mapOf(
+        "institutions" to configuredInstitutions,
+        "courses" to institutionCourses,
+        "courseDisciplines" to institutionCourseDisciplines
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -288,7 +296,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 galleryConsent = map["galleryConsent"] as? Boolean ?: false,
                 courses = (map["courses"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
                 courseKeys = (map["courseKeys"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
-                blocked = map["blocked"] as? Boolean ?: false
+                blocked = map["blocked"] as? Boolean ?: false,
+                email = map["email"] as? String ?: ""
             )
             val opLabel = (map["operatorEmail"] as? String)?.takeIf { it.isNotBlank() }
             Pair(client, opLabel)
@@ -600,8 +609,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (parsedProfile != null) {
                     savePairedClientProfileToPrefs(parsedProfile, opLabel)
                 }
+                val catMap = profileMap["catalogSnapshot"] as? Map<String, Any?>
+                if (catMap != null) {
+                    applyClientCatalogSnapshot(catMap)
+                }
             }
         }
+        startClientProfileRequestListener(link)
 
         clientChannelListener = channelRef
             .collection("messages")
@@ -1571,6 +1585,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         )
         scheduleChangeTriggeredBackup()
+        syncCatalogToPairedClients()
     }
 
     private fun loadAcademicCatalog() {
@@ -1945,6 +1960,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .apply()
         }
         loadData()
+        loadClientCatalogCache()
         loadFavoriteRoutesFromPrefs()
         prefs.registerOnSharedPreferenceChangeListener(smsInboxPrefListener)
         listenToFirebaseMessages()
@@ -1960,9 +1976,557 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefs.unregisterOnSharedPreferenceChangeListener(smsInboxPrefListener)
         clientChannelListener?.remove()
         clientChannelDocListener?.remove()
+        clientProfileReqListener?.remove()
+        operatorProfileReqListeners.values.forEach { it.remove() }
+        operatorProfileReqListeners.clear()
+        operatorIntakeListener?.remove()
         inviteListeners.values.forEach { it.remove() }
         inviteListeners.clear()
         super.onCleared()
+    }
+
+    // ================= REMOTE PROFILE ADDITIONS (E2EE) =================
+
+    var clientCatalogInstitutions by mutableStateOf<List<String>>(emptyList())
+        private set
+    var clientCatalogCourses by mutableStateOf<Map<String, List<String>>>(emptyMap())
+        private set
+    var clientCatalogCourseDisciplines by mutableStateOf<Map<String, List<String>>>(emptyMap())
+        private set
+
+    private val syncedCatalogChannels = mutableSetOf<String>()
+
+    private fun saveClientCatalogCache(
+        insts: List<String>,
+        courses: Map<String, List<String>>,
+        discs: Map<String, List<String>>
+    ) {
+        try {
+            val cache = mapOf(
+                "institutions" to insts,
+                "courses" to courses,
+                "courseDisciplines" to discs
+            )
+            prefs.edit().putString("client_catalog_cache_json", gson.toJson(cache)).apply()
+        } catch (_: Exception) {}
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun loadClientCatalogCache() {
+        val json = prefs.getString("client_catalog_cache_json", null) ?: return
+        try {
+            val map = gson.fromJson<Map<String, Any?>>(json, object : TypeToken<Map<String, Any?>>() {}.type) ?: return
+            applyClientCatalogSnapshot(map, persist = false)
+        } catch (_: Exception) {}
+    }
+
+    fun syncCatalogToPairedClients(onlyChannels: Set<String>? = null) {
+        val opUid = FirebaseAuth.getInstance().currentUser?.takeIf { !it.isAnonymous }?.uid ?: return
+        val targets = clients.mapNotNull { it.link }
+            .filter { onlyChannels == null || it.channel in onlyChannels }
+        if (targets.isEmpty()) return
+        val snapshot = buildSanitizedCatalogMap()
+        val db = FirebaseFirestore.getInstance()
+        viewModelScope.launch(Dispatchers.IO) {
+            for (link in targets) {
+                try {
+                    db.collection("channels")
+                        .document(link.channel)
+                        .update("clientProfile.catalogSnapshot", snapshot)
+                        .await()
+                } catch (e: Exception) {
+                    Log.w("MainViewModel", "Failed syncing catalog to channel ${link.channel}: ${e.localizedMessage}")
+                }
+            }
+            Log.d("MainViewModel", "Synced catalogSnapshot to ${targets.size} paired channel(s) for op=$opUid")
+        }
+    }
+
+    var clientLatestProfileRequest by mutableStateOf<com.mattaatta.model.ProfileUpdateRequest?>(null)
+        private set
+
+    var pendingProfileRequests by mutableStateOf<List<com.mattaatta.model.ProfileUpdateRequest>>(emptyList())
+        private set
+
+    var pendingIntakeInvites by mutableStateOf<List<com.mattaatta.model.PendingIntakeInvite>>(loadPendingIntakeInvites())
+        private set
+
+    private var clientProfileReqListener: ListenerRegistration? = null
+    private val operatorProfileReqListeners = mutableMapOf<String, ListenerRegistration>()
+    private var operatorIntakeListener: ListenerRegistration? = null
+
+    private fun loadPendingIntakeInvites(): List<com.mattaatta.model.PendingIntakeInvite> {
+        val json = prefs.getString("pending_intake_invites_json", null) ?: return emptyList()
+        return try {
+            val type = object : TypeToken<List<com.mattaatta.model.PendingIntakeInvite>>() {}.type
+            gson.fromJson(json, type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun savePendingIntakeInvites(list: List<com.mattaatta.model.PendingIntakeInvite>) {
+        pendingIntakeInvites = list
+        prefs.edit().putString("pending_intake_invites_json", gson.toJson(list)).apply()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun applyClientCatalogSnapshot(catMap: Map<String, Any?>, persist: Boolean = true) {
+        val insts = (catMap["institutions"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+        val coursesRaw = catMap["courses"] as? Map<String, Any?> ?: emptyMap()
+        val courses = coursesRaw.mapValues { (_, v) -> (v as? List<*>)?.filterIsInstance<String>() ?: emptyList() }
+        val discsRaw = catMap["courseDisciplines"] as? Map<String, Any?> ?: emptyMap()
+        val discs = discsRaw.mapValues { (_, v) -> (v as? List<*>)?.filterIsInstance<String>() ?: emptyList() }
+        clientCatalogInstitutions = insts
+        clientCatalogCourses = courses
+        clientCatalogCourseDisciplines = discs
+        if (persist) {
+            saveClientCatalogCache(insts, courses, discs)
+        }
+    }
+
+    private fun startClientProfileRequestListener(link: ClientLink) {
+        clientProfileReqListener?.remove()
+        clientProfileReqListener = FirebaseFirestore.getInstance()
+            .collection("channels")
+            .document(link.channel)
+            .collection("profileRequests")
+            .orderBy("createdAtMs", Query.Direction.DESCENDING)
+            .limit(1)
+            .addSnapshotListener { snap, e ->
+                if (e != null || snap == null) return@addSnapshotListener
+                val doc = snap.documents.firstOrNull()
+                if (doc == null) {
+                    clientLatestProfileRequest = null
+                    return@addSnapshotListener
+                }
+                clientLatestProfileRequest = com.mattaatta.model.ProfileUpdateRequest(
+                    id = doc.getString("id") ?: doc.id,
+                    source = "CHANNEL",
+                    channelId = link.channel,
+                    status = doc.getString("status") ?: "PENDING",
+                    createdAtMs = doc.getLong("createdAtMs") ?: 0L,
+                    reviewedAtMs = doc.getLong("reviewedAtMs"),
+                    reviewNote = doc.getString("reviewNote")
+                )
+            }
+    }
+
+    fun submitPairedProfileAddition(
+        rawPayload: com.mattaatta.model.ProfileAdditionPayload,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val link = clientLink
+        if (link == null) {
+            onResult(false, "Dispositivo não está emparelhado.")
+            return
+        }
+        val clean = com.mattaatta.model.validateProfileAdditionPayload(rawPayload)
+        if (clean == null) {
+            onResult(false, "Verifique os dados introduzidos (e-mail inválido ou nenhum dado novo).")
+            return
+        }
+        val json = gson.toJson(clean)
+        val cipher = E2eeCrypto.encrypt(json, link.key)
+        if (cipher == null) {
+            onResult(false, "Falha ao cifrar pedido ponta-a-ponta.")
+            return
+        }
+        val reqId = "r" + E2eeCrypto.randomHex(16)
+        val payload = mapOf(
+            "id" to reqId,
+            "cipher" to cipher,
+            "status" to "PENDING",
+            "sentByClient" to true,
+            "createdAtMs" to System.currentTimeMillis(),
+            "schemaVersion" to 1
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                FirebaseFirestore.getInstance()
+                    .collection("channels")
+                    .document(link.channel)
+                    .collection("profileRequests")
+                    .document(reqId)
+                    .set(payload)
+                    .await()
+                withContext(Dispatchers.Main) {
+                    onResult(true, "Pedido enviado com segurança! Aguarde a aprovação do operador.")
+                }
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed submitting profile addition request", e)
+                withContext(Dispatchers.Main) {
+                    onResult(false, "Erro ao enviar pedido: ${e.localizedMessage ?: "tente novamente"}")
+                }
+            }
+        }
+    }
+
+    fun generateProfileIntakeInvite(
+        targetClientId: Int?,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val auth = FirebaseAuth.getInstance()
+        val opUid = auth.currentUser?.takeIf { !it.isAnonymous }?.uid
+        if (opUid == null) {
+            onResult(false, "Inicie sessão como operador para gerar um convite.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val kp = E2eeCrypto.generateKeyPair()
+                val intakeId = "p" + E2eeCrypto.randomHex(16)
+                val expMs = System.currentTimeMillis() + 24L * 60L * 60L * 1000L
+                val docData = mapOf(
+                    "op" to opUid,
+                    "opPub" to kp.publicB64,
+                    "claimedBy" to null,
+                    "status" to "INVITED",
+                    "exp" to expMs,
+                    "targetClientId" to targetClientId,
+                    "catalogSnapshot" to buildSanitizedCatalogMap()
+                )
+                FirebaseFirestore.getInstance()
+                    .collection("profileIntake")
+                    .document(intakeId)
+                    .set(docData)
+                    .await()
+                val uri = E2eeCrypto.buildIntakeUri(intakeId, kp.publicB64)
+                val invite = com.mattaatta.model.PendingIntakeInvite(
+                    intakeId = intakeId,
+                    targetClientId = targetClientId,
+                    opSecret = kp.privateB64,
+                    opPub = kp.publicB64,
+                    expiresMs = expMs,
+                    code = uri
+                )
+                withContext(Dispatchers.Main) {
+                    savePendingIntakeInvites(pendingIntakeInvites.filter { it.expiresMs > System.currentTimeMillis() } + invite)
+                    addLog("Convite único de atualização (24h) gerado${if (targetClientId != null) " para cliente #$targetClientId" else ""}.")
+                    onResult(true, uri)
+                }
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed generating profile intake invite", e)
+                withContext(Dispatchers.Main) {
+                    onResult(false, "Erro ao gerar convite: ${e.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun fetchIntakeCatalog(
+        inviteUriRaw: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val parsed = E2eeCrypto.parseIntakeUri(inviteUriRaw)
+        if (parsed == null) {
+            onResult(false, "Código/QR de convite inválido.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val auth = FirebaseAuth.getInstance()
+                if (auth.currentUser == null) {
+                    auth.signInAnonymously().await()
+                }
+                val snap = FirebaseFirestore.getInstance()
+                    .collection("profileIntake")
+                    .document(parsed.intakeId)
+                    .get()
+                    .await()
+                if (!snap.exists()) {
+                    withContext(Dispatchers.Main) { onResult(false, "Convite não encontrado.") }
+                    return@launch
+                }
+                if (snap.getString("claimedBy") != null || snap.getString("status") != "INVITED") {
+                    withContext(Dispatchers.Main) { onResult(false, "Este convite já foi utilizado.") }
+                    return@launch
+                }
+                val exp = snap.getLong("exp") ?: 0L
+                if (exp <= System.currentTimeMillis()) {
+                    withContext(Dispatchers.Main) { onResult(false, "Este convite já expirou.") }
+                    return@launch
+                }
+                @Suppress("UNCHECKED_CAST")
+                val catMap = snap.get("catalogSnapshot") as? Map<String, Any?>
+                withContext(Dispatchers.Main) {
+                    if (catMap != null) applyClientCatalogSnapshot(catMap)
+                    onResult(true, null)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onResult(false, "Erro ao validar convite: ${e.localizedMessage}") }
+            }
+        }
+    }
+
+    fun submitIntakeProfileAddition(
+        inviteUriRaw: String,
+        rawPayload: com.mattaatta.model.ProfileAdditionPayload,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val parsed = E2eeCrypto.parseIntakeUri(inviteUriRaw)
+        if (parsed == null) {
+            onResult(false, "Código/QR de convite inválido.")
+            return
+        }
+        val clean = com.mattaatta.model.validateProfileAdditionPayload(rawPayload)
+        if (clean == null) {
+            onResult(false, "Verifique os dados introduzidos (e-mail inválido ou nenhum dado novo).")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val auth = FirebaseAuth.getInstance()
+                val uid = auth.currentUser?.uid ?: auth.signInAnonymously().await().user?.uid
+                if (uid == null) {
+                    withContext(Dispatchers.Main) { onResult(false, "Falha na autenticação anónima.") }
+                    return@launch
+                }
+                val clientKp = E2eeCrypto.generateKeyPair()
+                val agreed = E2eeCrypto.deriveChannelKeyAndSas(
+                    myPrivateB64 = clientKp.privateB64,
+                    peerPublicB64 = parsed.opPubB64,
+                    channelId = parsed.intakeId,
+                    opPubB64 = parsed.opPubB64,
+                    clientPubB64 = clientKp.publicB64
+                )
+                if (agreed == null) {
+                    withContext(Dispatchers.Main) { onResult(false, "Erro ao derivar chave E2EE.") }
+                    return@launch
+                }
+                val cipher = E2eeCrypto.encrypt(gson.toJson(clean), agreed.sharedKeyB64)
+                if (cipher == null) {
+                    withContext(Dispatchers.Main) { onResult(false, "Erro ao cifrar dados.") }
+                    return@launch
+                }
+                FirebaseFirestore.getInstance()
+                    .collection("profileIntake")
+                    .document(parsed.intakeId)
+                    .update(
+                        mapOf(
+                            "claimedBy" to uid,
+                            "clientPub" to clientKp.publicB64,
+                            "cipher" to cipher,
+                            "status" to "PENDING",
+                            "submittedAtMs" to System.currentTimeMillis()
+                        )
+                    )
+                    .await()
+                withContext(Dispatchers.Main) {
+                    onResult(true, "Dados enviados com segurança! Aguarde a aprovação do operador.")
+                }
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed submitting intake profile addition", e)
+                withContext(Dispatchers.Main) {
+                    onResult(false, "Erro ao enviar (convite inválido, expirado ou já utilizado).")
+                }
+            }
+        }
+    }
+
+    fun startOperatorProfileRequestsListeners() {
+        val opUid = FirebaseAuth.getInstance().currentUser?.takeIf { !it.isAnonymous }?.uid ?: return
+        val db = FirebaseFirestore.getInstance()
+
+        // 1. Paired clients' channel profileRequests
+        val activeChannels = clients.mapNotNull { c -> c.link?.let { c to it } }
+        val activeIds = activeChannels.map { it.second.channel }.toSet()
+        val unsyncedIds = activeIds - syncedCatalogChannels
+        if (unsyncedIds.isNotEmpty()) {
+            syncedCatalogChannels.addAll(unsyncedIds)
+            syncCatalogToPairedClients(unsyncedIds)
+        }
+        operatorProfileReqListeners.keys.filter { it !in activeIds }.forEach { ch ->
+            operatorProfileReqListeners.remove(ch)?.remove()
+        }
+        activeChannels.forEach { (client, link) ->
+            if (link.channel in operatorProfileReqListeners) return@forEach
+            val reg = db.collection("channels")
+                .document(link.channel)
+                .collection("profileRequests")
+                .whereEqualTo("status", "PENDING")
+                .addSnapshotListener { snap, e ->
+                    if (e != null || snap == null) return@addSnapshotListener
+                    val parsed = snap.documents.mapNotNull { doc ->
+                        val cipher = doc.getString("cipher") ?: return@mapNotNull null
+                        val decrypted = E2eeCrypto.decrypt(cipher, link.key) ?: return@mapNotNull null
+                        val raw = try {
+                            gson.fromJson(decrypted, com.mattaatta.model.ProfileAdditionPayload::class.java)
+                        } catch (_: Exception) {
+                            null
+                        } ?: return@mapNotNull null
+                        val validated = com.mattaatta.model.validateProfileAdditionPayload(raw) ?: return@mapNotNull null
+                        com.mattaatta.model.ProfileUpdateRequest(
+                            id = doc.getString("id") ?: doc.id,
+                            source = "CHANNEL",
+                            channelId = link.channel,
+                            clientId = client.id,
+                            status = "PENDING",
+                            createdAtMs = doc.getLong("createdAtMs") ?: 0L,
+                            payload = validated
+                        )
+                    }
+                    val others = pendingProfileRequests.filter { !(it.source == "CHANNEL" && it.channelId == link.channel) }
+                    pendingProfileRequests = (others + parsed).sortedByDescending { it.createdAtMs }
+                }
+            operatorProfileReqListeners[link.channel] = reg
+        }
+
+        // 2. Unpaired clients' profileIntake
+        if (operatorIntakeListener == null) {
+            operatorIntakeListener = db.collection("profileIntake")
+                .whereEqualTo("op", opUid)
+                .whereEqualTo("status", "PENDING")
+                .addSnapshotListener { snap, e ->
+                    if (e != null || snap == null) return@addSnapshotListener
+                    val parsed = snap.documents.mapNotNull { doc ->
+                        val intakeId = doc.id
+                        val invite = pendingIntakeInvites.find { it.intakeId == intakeId } ?: return@mapNotNull null
+                        val clientPub = doc.getString("clientPub") ?: return@mapNotNull null
+                        val cipher = doc.getString("cipher") ?: return@mapNotNull null
+                        val agreed = E2eeCrypto.deriveChannelKeyAndSas(
+                            myPrivateB64 = invite.opSecret,
+                            peerPublicB64 = clientPub,
+                            channelId = intakeId,
+                            opPubB64 = invite.opPub,
+                            clientPubB64 = clientPub
+                        ) ?: return@mapNotNull null
+                        val decrypted = E2eeCrypto.decrypt(cipher, agreed.sharedKeyB64) ?: return@mapNotNull null
+                        val raw = try {
+                            gson.fromJson(decrypted, com.mattaatta.model.ProfileAdditionPayload::class.java)
+                        } catch (_: Exception) {
+                            null
+                        } ?: return@mapNotNull null
+                        val validated = com.mattaatta.model.validateProfileAdditionPayload(raw) ?: return@mapNotNull null
+                        val targetId = (doc.getLong("targetClientId"))?.toInt() ?: invite.targetClientId
+                        com.mattaatta.model.ProfileUpdateRequest(
+                            id = intakeId,
+                            source = "INTAKE",
+                            intakeId = intakeId,
+                            clientId = targetId,
+                            status = "PENDING",
+                            createdAtMs = doc.getLong("submittedAtMs") ?: 0L,
+                            payload = validated
+                        )
+                    }
+                    val others = pendingProfileRequests.filter { it.source != "INTAKE" }
+                    pendingProfileRequests = (others + parsed).sortedByDescending { it.createdAtMs }
+                }
+        }
+    }
+
+    fun approveProfileUpdateRequest(
+        req: com.mattaatta.model.ProfileUpdateRequest,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val payload = req.payload
+        val clientId = req.clientId
+        val client = clients.find { it.id == clientId }
+        if (payload == null || client == null) {
+            onResult(false, "Pedido ou cliente não encontrado.")
+            return
+        }
+        // Enforce operator catalog allowlist for institutions, courses and disciplines
+        val validInstSet = configuredInstitutions.toSet()
+        val filteredInsts = payload.institutions.filter { it in validInstSet }
+        val filteredCourseKeys = payload.courseKeys.filter { key ->
+            val inst = key.substringBefore("::")
+            val course = key.substringAfter("::")
+            inst in validInstSet && (institutionCourses[inst]?.contains(course) == true)
+        }
+        val filteredCourses = payload.courses.filter { course ->
+            filteredInsts.any { inst -> institutionCourses[inst]?.contains(course) == true } ||
+                institutionCourses.values.any { it.contains(course) }
+        }
+        val allowedDiscsForCourses = filteredCourseKeys
+            .flatMap { institutionCourseDisciplines[it] ?: emptyList() }
+            .toSet()
+        val filteredDiscs = payload.disciplines.filter { disc ->
+            disc in allowedDiscsForCourses ||
+                institutionCourseDisciplines.values.any { it.contains(disc) }
+        }
+        val catalogSafePayload = payload.copy(
+            institutions = filteredInsts,
+            courses = filteredCourses,
+            courseKeys = filteredCourseKeys,
+            disciplines = filteredDiscs
+        )
+        val updated = com.mattaatta.model.applyProfileChange(client, catalogSafePayload)
+        updateClient(updated)
+        val db = FirebaseFirestore.getInstance()
+        val updateMap = mapOf(
+            "status" to "APPROVED",
+            "reviewedAtMs" to System.currentTimeMillis()
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (req.source == "CHANNEL" && !req.channelId.isNullOrBlank()) {
+                    db.collection("channels").document(req.channelId)
+                        .collection("profileRequests").document(req.id)
+                        .update(updateMap)
+                        .await()
+                } else if (req.source == "INTAKE" && !req.intakeId.isNullOrBlank()) {
+                    db.collection("profileIntake").document(req.intakeId)
+                        .update(updateMap)
+                        .await()
+                }
+                withContext(Dispatchers.Main) {
+                    pendingProfileRequests = pendingProfileRequests.filter { it.id != req.id }
+                    if (req.source == "INTAKE") {
+                        savePendingIntakeInvites(pendingIntakeInvites.filter { it.intakeId != req.intakeId })
+                    }
+                    addLog("Pedido de atualização aprovado para ${client.name}.")
+                    onResult(true, "Adições aprovadas e aplicadas a ${client.name}.")
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    onResult(false, "Dados aplicados localmente, mas erro ao atualizar estado: ${e.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun rejectProfileUpdateRequest(
+        req: com.mattaatta.model.ProfileUpdateRequest,
+        reason: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val db = FirebaseFirestore.getInstance()
+        val cleanReason = reason.trim().take(300)
+        val updateMap = mutableMapOf<String, Any>(
+            "status" to "REJECTED",
+            "reviewedAtMs" to System.currentTimeMillis()
+        )
+        if (cleanReason.isNotEmpty()) {
+            updateMap["reviewNote"] = cleanReason
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (req.source == "CHANNEL" && !req.channelId.isNullOrBlank()) {
+                    db.collection("channels").document(req.channelId)
+                        .collection("profileRequests").document(req.id)
+                        .update(updateMap)
+                        .await()
+                } else if (req.source == "INTAKE" && !req.intakeId.isNullOrBlank()) {
+                    db.collection("profileIntake").document(req.intakeId)
+                        .update(updateMap)
+                        .await()
+                }
+                withContext(Dispatchers.Main) {
+                    pendingProfileRequests = pendingProfileRequests.filter { it.id != req.id }
+                    if (req.source == "INTAKE") {
+                        savePendingIntakeInvites(pendingIntakeInvites.filter { it.intakeId != req.intakeId })
+                    }
+                    val clientName = clients.find { it.id == req.clientId }?.name ?: "Cliente"
+                    addLog("Pedido de atualização rejeitado para $clientName${if (cleanReason.isNotEmpty()) ": $cleanReason" else ""}.")
+                    onResult(true, "Pedido rejeitado.")
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    onResult(false, "Erro ao rejeitar pedido: ${e.localizedMessage}")
+                }
+            }
+        }
     }
 
     private fun startFirestoreRealtimeSync() {
@@ -2597,6 +3161,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "amountDue" to updated.amountDue,
                     "amountPaid" to updated.totalPaid,
                     "pairingSmsCode" to updated.pairingSmsCode,
+                    "active" to updated.active,
                     "updatedAt" to System.currentTimeMillis()
                 )
                 firestore.collection("clients").document(updated.id.toString()).set(map, com.google.firebase.firestore.SetOptions.merge())
@@ -2621,18 +3186,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scheduleChangeTriggeredBackup()
     }
 
+    fun setClientActive(clientId: Int, active: Boolean) {
+        val client = clients.find { it.id == clientId } ?: return
+        if (client.active == active) return
+        updateClient(client.copy(active = active))
+        addLog(
+            if (active) "Cliente ativado: ${client.name}"
+            else "Cliente desativado (devolução): ${client.name}"
+        )
+    }
+
     fun addClientPayment(clientId: Int, amount: Double, comment: String = "", sendSms: Boolean = false, routes: List<Route> = listOf(Route.SIM)) {
         val client = clients.find { it.id == clientId } ?: return
+        val isRefund = !client.active
+        val normalizedAmount = if (isRefund) {
+            if (client.totalPaid <= 0.001) {
+                addLog("Cliente desativado (${client.name}) já tem Total Pago 0,00 MT; não é necessário registar devolução.")
+                return
+            }
+            -minOf(amount, client.totalPaid)
+        } else {
+            amount
+        }
+
         val installment = PaymentInstallment(
             id = System.currentTimeMillis().toString(),
-            amount = amount,
+            amount = normalizedAmount,
             timestamp = System.currentTimeMillis(),
             comment = comment
         )
         val updatedPayments = client.payments + installment
+        val newTotalPaid = maxOf(0.0, updatedPayments.sumOf { it.amount })
         val updatedClient = client.copy(
             payments = updatedPayments,
-            amountPaid = updatedPayments.sumOf { it.amount }
+            amountPaid = newTotalPaid
         )
         updateClient(updatedClient)
 
@@ -2640,7 +3227,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val dateStr = sdf.format(Date(installment.timestamp))
         val commentNote = if (comment.isNotBlank()) " (Obs: $comment)" else ""
 
-        val logMsg = "Prestação de ${formatCurrency(amount)} registada para ${client.name} em $dateStr$commentNote. (Total Pago: ${formatCurrency(updatedClient.totalPaid)}, Por Pagar: ${formatCurrency(updatedClient.outstanding())})"
+        val logMsg = if (isRefund) {
+            "Devolução de ${formatCurrency(-normalizedAmount)} registada para ${client.name} em $dateStr$commentNote. (Total Pago restante: ${formatCurrency(updatedClient.totalPaid)})"
+        } else {
+            "Prestação de ${formatCurrency(amount)} registada para ${client.name} em $dateStr$commentNote. (Total Pago: ${formatCurrency(updatedClient.totalPaid)}, Por Pagar: ${formatCurrency(updatedClient.outstanding())})"
+        }
         addLog(logMsg)
 
         if (sendSms) {
@@ -2651,7 +3242,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 addLog("⚠️ Não foi possível enviar comprovativo para ${client.name}: nenhuma rota de envio selecionada.")
             } else {
                 val phone = phoneList.first().number
-                val smsContent = "Comprovativo de Pagamento - ${client.name}:\nValor Prestação: ${formatCurrency(amount)}$commentNote\nData/Hora: $dateStr\nTotal Contratado: ${formatCurrency(client.amountDue)}\nTotal Pago: ${formatCurrency(updatedClient.totalPaid)}\nValor Por Pagar: ${formatCurrency(updatedClient.outstanding())}"
+                val smsContent = if (isRefund) {
+                    "Comprovativo de Devolução - ${client.name}:\nValor Devolvido: ${formatCurrency(-normalizedAmount)}$commentNote\nData/Hora: $dateStr\nTotal Pago Restante: ${formatCurrency(updatedClient.totalPaid)}"
+                } else {
+                    "Comprovativo de Pagamento - ${client.name}:\nValor Prestação: ${formatCurrency(amount)}$commentNote\nData/Hora: $dateStr\nTotal Contratado: ${formatCurrency(client.amountDue)}\nTotal Pago: ${formatCurrency(updatedClient.totalPaid)}\nValor Por Pagar: ${formatCurrency(updatedClient.outstanding())}"
+                }
                 routes.forEach { route ->
                     sendMessage(clientId, smsContent, route)
                     addLog("Pedido de envio de comprovativo registado para $phone (${client.name}) [Rota: $route]")
@@ -2692,7 +3287,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         text: String,
         route: Route,
         encrypt: Boolean = false,
-        targetPhone: String? = null
+        targetPhone: String? = null,
+        retryOfMessageId: String? = null,
+        onResult: ((Boolean) -> Unit)? = null
     ) {
         val msgId = UUID.randomUUID().toString()
         val client = clients.find { it.id == clientId }
@@ -2727,11 +3324,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val actualText = if (shouldEncrypt) {
             if (link == null) {
                 addLog("Envio cancelado: cliente ${client?.name ?: "#$clientId"} não está emparelhado (E2EE).")
+                onResult?.invoke(false)
                 return
             }
             val encrypted = E2eeCrypto.encrypt(text, link.key)
             if (encrypted == null) {
                 addLog("Envio cancelado: falha ao cifrar mensagem ponta-a-ponta.")
+                onResult?.invoke(false)
                 return
             }
             encrypted
@@ -2746,7 +3345,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sentByOperator = true,
             timestamp = System.currentTimeMillis(),
             route = actualRoute,
-            delivered = false
+            delivered = false,
+            retryOfMessageId = retryOfMessageId
         )
         messages = listOf(msg) + messages
         scheduleChangeTriggeredBackup()
@@ -2815,6 +3415,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     messages = messages.map { if (it.id == msgId) deliveredMsg else it }
                 }
             }
+            withContext(Dispatchers.Main) {
+                onResult?.invoke(delivered)
+            }
         }
     }
 
@@ -2832,10 +3435,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    var lastBatchResendSummary by mutableStateOf<String?>(null)
+        private set
+
+    var lastBatchResendEventId by mutableStateOf(0)
+        private set
+
     fun resendMessages(requests: List<ResendMessageRequest>) {
         if (requests.isEmpty()) return
-        var dispatchedCount = 0
         var skippedCount = 0
+
+        data class PlannedDispatch(
+            val clientId: Int,
+            val text: String,
+            val route: Route,
+            val encrypt: Boolean,
+            val targetPhone: String? = null,
+            val retryOfMessageId: String
+        )
+
+        val dispatches = mutableListOf<PlannedDispatch>()
 
         for (req in requests) {
             val client = clients.find { it.id == req.clientId }
@@ -2845,7 +3464,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 continue
             }
 
-            val isOrigEncrypted = isEncryptedMessagePayload(req.text)
             val plainText = resolvePlainTextForResend(req.text, client?.link?.key)
 
             if (plainText == null) {
@@ -2870,13 +3488,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 when (route) {
                     Route.APP_DIRETO, Route.DIRECT_ENCRYPTED -> {
                         val effectiveRoute = if (req.encrypt) Route.DIRECT_ENCRYPTED else Route.APP_DIRETO
-                        sendMessage(
-                            clientId = req.clientId,
-                            text = plainText,
-                            route = effectiveRoute,
-                            encrypt = req.encrypt
+                        dispatches.add(
+                            PlannedDispatch(
+                                clientId = req.clientId,
+                                text = plainText,
+                                route = effectiveRoute,
+                                encrypt = req.encrypt,
+                                retryOfMessageId = req.originalMessageId
+                            )
                         )
-                        dispatchedCount++
                     }
                     Route.SIM, Route.TWILIO -> {
                         if (phoneTargets.isEmpty()) {
@@ -2884,14 +3504,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             addLog("Reenvio via $route ignorado (${client?.name ?: "#${req.clientId}"}): nenhum número de destino selecionado/registado.")
                         } else {
                             for (phone in phoneTargets) {
-                                sendMessage(
-                                    clientId = req.clientId,
-                                    text = plainText,
-                                    route = route,
-                                    encrypt = req.encrypt,
-                                    targetPhone = phone
+                                dispatches.add(
+                                    PlannedDispatch(
+                                        clientId = req.clientId,
+                                        text = plainText,
+                                        route = route,
+                                        encrypt = req.encrypt,
+                                        targetPhone = phone,
+                                        retryOfMessageId = req.originalMessageId
+                                    )
                                 )
-                                dispatchedCount++
                             }
                         }
                     }
@@ -2903,11 +3525,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        if (dispatchedCount > 0) {
-            val suffix = if (skippedCount > 0) " ($skippedCount ignorado(s))" else ""
-            addLog("Reenvio concluído: $dispatchedCount envio(s) iniciado(s)$suffix.")
-        } else if (skippedCount > 0) {
-            addLog("Nenhum reenvio efetuado ($skippedCount ignorado(s)).")
+        val finalSkipped = skippedCount
+        if (dispatches.isEmpty()) {
+            val summary = "Nenhum reenvio efetuado ($finalSkipped ignorado(s))."
+            addLog(summary)
+            lastBatchResendSummary = summary
+            lastBatchResendEventId++
+            return
+        }
+
+        val total = dispatches.size
+        val completed = java.util.concurrent.atomic.AtomicInteger(0)
+        val deliveredCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+        for (dispatch in dispatches) {
+            sendMessage(
+                clientId = dispatch.clientId,
+                text = dispatch.text,
+                route = dispatch.route,
+                encrypt = dispatch.encrypt,
+                targetPhone = dispatch.targetPhone,
+                retryOfMessageId = dispatch.retryOfMessageId,
+                onResult = { ok ->
+                    if (ok) deliveredCount.incrementAndGet() else failedCount.incrementAndGet()
+                    if (completed.incrementAndGet() == total) {
+                        val suffix = if (finalSkipped > 0) ", $finalSkipped ignorado(s)" else ""
+                        val summary = "Reenvio concluído: ${deliveredCount.get()} entregue(s), ${failedCount.get()} falha(s)$suffix."
+                        addLog(summary)
+                        lastBatchResendSummary = summary
+                        lastBatchResendEventId++
+                    }
+                }
+            )
         }
     }
 
@@ -3214,18 +3864,156 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return messages.filter { it.route == Route.DIRECT_ENCRYPTED && !it.delivered }
     }
 
-    fun resendUndeliveredEncryptedMessages(clientId: Int? = null) {
-        val targetMsgs = if (clientId != null) {
-            messages.filter { it.clientId == clientId && it.route == Route.DIRECT_ENCRYPTED && !it.delivered }
-        } else {
-            getUndeliveredEncryptedMessages()
-        }
+    fun getUndeliveredMessages(): List<Message> {
+        return messages.filter { it.sentByOperator && !it.delivered }
+    }
 
-        targetMsgs.forEach { msg ->
-            val updatedMsg = msg.copy(delivered = true)
-            messages = messages.map { if (it.id == msg.id) updatedMsg else it }
-            val client = clients.find { it.id == msg.clientId }
-            addLog("Reenvio de mensagem encriptada bem-sucedido para ${client?.name ?: "Cliente #${msg.clientId}"}")
+    var isResendingUndeliveredEncrypted by mutableStateOf(false)
+        private set
+
+    var lastResendSummary by mutableStateOf<String?>(null)
+        private set
+
+    fun resendUndeliveredEncryptedMessages(clientId: Int? = null) {
+        resendUndeliveredMessages(clientId = clientId, encryptedOnly = true)
+    }
+
+    fun resendUndeliveredMessages(
+        messageId: String? = null,
+        clientId: Int? = null,
+        encryptedOnly: Boolean = false
+    ) {
+        if (isResendingUndeliveredEncrypted) return
+        val baseList = if (encryptedOnly) getUndeliveredEncryptedMessages() else getUndeliveredMessages()
+        val targetMsgs = when {
+            messageId != null -> baseList.filter { it.id == messageId }
+            clientId != null -> baseList.filter { it.clientId == clientId }
+            else -> baseList
+        }
+        if (targetMsgs.isEmpty()) return
+
+        isResendingUndeliveredEncrypted = true
+        lastResendSummary = null
+        viewModelScope.launch(Dispatchers.IO) {
+            var succeeded = 0
+            var failed = 0
+            try {
+                for (msg in targetMsgs) {
+                    val client = clients.find { it.id == msg.clientId }
+                    val clientLabel = client?.name ?: "Cliente #${msg.clientId}"
+                    val phoneNum = client?.phones?.firstOrNull()?.number
+                    var textToPersist = msg.text
+
+                    val delivered = when (msg.route) {
+                        Route.DIRECT_ENCRYPTED -> {
+                            val link = client?.link
+                            if (link == null) {
+                                withContext(Dispatchers.Main) {
+                                    addLog("Reenvio falhou ($clientLabel): cliente não está emparelhado (E2EE).")
+                                }
+                                false
+                            } else {
+                                val cipherToSend = if (msg.text.startsWith("e2e.v1.")) {
+                                    msg.text
+                                } else {
+                                    val plainText = resolvePlainTextForResend(msg.text, link.key)
+                                    if (plainText == null) {
+                                        withContext(Dispatchers.Main) {
+                                            addLog("Reenvio falhou ($clientLabel): não foi possível decifrar a mensagem original.")
+                                        }
+                                        null
+                                    } else {
+                                        E2eeCrypto.encrypt(plainText, link.key).also {
+                                            if (it == null) {
+                                                withContext(Dispatchers.Main) {
+                                                    addLog("Reenvio falhou ($clientLabel): erro ao cifrar mensagem ponta-a-ponta.")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (cipherToSend == null) {
+                                    false
+                                } else {
+                                    textToPersist = cipherToSend
+                                    pushToChannel(
+                                        channelId = link.channel,
+                                        msgId = msg.id,
+                                        cipher = cipherToSend,
+                                        text = null,
+                                        route = Route.DIRECT_ENCRYPTED
+                                    )
+                                }
+                            }
+                        }
+                        Route.APP_DIRETO -> {
+                            val link = client?.link
+                            if (link == null) {
+                                withContext(Dispatchers.Main) {
+                                    addLog("Reenvio App falhou ($clientLabel): cliente não emparelhado.")
+                                }
+                                false
+                            } else {
+                                pushToChannel(
+                                    channelId = link.channel,
+                                    msgId = msg.id,
+                                    cipher = null,
+                                    text = msg.text,
+                                    route = Route.APP_DIRETO
+                                )
+                            }
+                        }
+                        Route.SIM -> {
+                            if (phoneNum.isNullOrBlank()) {
+                                withContext(Dispatchers.Main) {
+                                    addLog("Reenvio via SIM falhou ($clientLabel): cliente sem número válido.")
+                                }
+                                false
+                            } else {
+                                sendSmsReal(phoneNum, msg.text)
+                            }
+                        }
+                        Route.TWILIO -> {
+                            if (phoneNum.isNullOrBlank()) {
+                                withContext(Dispatchers.Main) {
+                                    addLog("Reenvio via Gateway falhou ($clientLabel): cliente sem número válido.")
+                                }
+                                false
+                            } else {
+                                sendViaTwilioCloudFunction(phoneNum, msg.text)
+                            }
+                        }
+                        Route.VONAGE, Route.MESSAGE_BIRD -> {
+                            withContext(Dispatchers.Main) {
+                                addLog("Reenvio falhou ($clientLabel): rota ${msg.route} não configurada no servidor.")
+                            }
+                            false
+                        }
+                    }
+
+                    if (delivered) {
+                        val updatedMsg = msg.copy(text = textToPersist, delivered = true)
+                        messageRepository.insertMessage(updatedMsg)
+                        succeeded++
+                        withContext(Dispatchers.Main) {
+                            messages = messages.map { if (it.id == msg.id) updatedMsg else it }
+                            addLog("Reenvio bem-sucedido (${msg.route}) para $clientLabel.")
+                        }
+                    } else {
+                        failed++
+                        withContext(Dispatchers.Main) {
+                            addLog("Reenvio falhou (${msg.route}) para $clientLabel.")
+                        }
+                    }
+                }
+            } finally {
+                val summary = "Reenvio concluído: $succeeded entregue(s), $failed falha(s)."
+                withContext(Dispatchers.Main) {
+                    isResendingUndeliveredEncrypted = false
+                    lastResendSummary = summary
+                    addLog(summary)
+                }
+            }
         }
     }
 

@@ -145,6 +145,8 @@ private fun getInstTheme(index: Int): InstColorTheme {
 
 private enum class ClientFilter(val label: String) {
     ALL("Todos"),
+    ACTIVE("Ativos"),
+    INACTIVE("Inativos"),
     OWING("Em dívida"),
     PAID("Pagos"),
     NO_PHONE("Sem nº"),
@@ -241,6 +243,15 @@ fun ClientsScreen(
     var clientInUseWarning by remember { mutableStateOf<Client?>(null) }
     var clientToEdit by remember { mutableStateOf<Client?>(null) }
     var clientPaymentsDialog by remember { mutableStateOf<Client?>(null) }
+    var showPendingProfileRequestsDialog by remember { mutableStateOf(false) }
+    var intakeInviteDialogUri by remember { mutableStateOf<String?>(null) }
+    var intakeInviteDialogClientName by remember { mutableStateOf("") }
+    var profileRequestActionFeedback by remember { mutableStateOf<String?>(null) }
+    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+
+    LaunchedEffect(viewModel.clients.mapNotNull { it.link?.channel }) {
+        viewModel.startOperatorProfileRequestsListeners()
+    }
 
     val filteredClients = viewModel.clients.filter { client ->
         val matchesSearch = client.name.contains(searchQuery, ignoreCase = true) ||
@@ -248,6 +259,8 @@ fun ClientsScreen(
             client.institutions.any { inst -> inst.contains(searchQuery, ignoreCase = true) }
         val matchesFilter = when (activeFilter) {
             ClientFilter.ALL -> true
+            ClientFilter.ACTIVE -> client.active
+            ClientFilter.INACTIVE -> !client.active
             ClientFilter.OWING -> !client.isPaid()
             ClientFilter.PAID -> client.isPaid()
             ClientFilter.NO_PHONE -> client.phones.isEmpty()
@@ -349,6 +362,46 @@ fun ClientsScreen(
                     Icon(Icons.Default.Share, contentDescription = "Emparelhar QR", modifier = Modifier.size(20.dp))
                 }
             }
+            if (viewModel.pendingProfileRequests.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showPendingProfileRequestsDialog = true },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "📩 ${viewModel.pendingProfileRequests.size} pedido(s) de adição de dados pendente(s)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Rever",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            profileRequestActionFeedback?.let { feedback ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = feedback,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
             val noPhoneCount = remember(viewModel.clients) { viewModel.clients.count { it.phones.isEmpty() } }
             val noInstCount = remember(viewModel.clients) { viewModel.clients.count { it.institutions.isEmpty() } }
@@ -360,7 +413,13 @@ fun ClientsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf(ClientFilter.ALL, ClientFilter.OWING, ClientFilter.PAID).forEach { filter ->
+                listOf(
+                    ClientFilter.ALL,
+                    ClientFilter.ACTIVE,
+                    ClientFilter.INACTIVE,
+                    ClientFilter.OWING,
+                    ClientFilter.PAID
+                ).forEach { filter ->
                     FilterChip(
                         selected = activeFilter == filter,
                         onClick = { activeFilter = filter },
@@ -587,6 +646,20 @@ fun ClientsScreen(
                                                                     }
                                                                 )
                                                                 DropdownMenuItem(
+                                                                    text = { Text("Convite de Atualização (24h)") },
+                                                                    onClick = {
+                                                                        menuClientId = null
+                                                                        viewModel.generateProfileIntakeInvite(client.id) { ok, result ->
+                                                                            if (ok && result != null) {
+                                                                                intakeInviteDialogClientName = client.name
+                                                                                intakeInviteDialogUri = result
+                                                                            } else {
+                                                                                profileRequestActionFeedback = result ?: "Erro ao gerar convite."
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                )
+                                                                DropdownMenuItem(
                                                                     text = { Text("Apagar Cliente", color = MaterialTheme.colorScheme.error) },
                                                                     onClick = {
                                                                         menuClientId = null
@@ -628,6 +701,9 @@ fun ClientsScreen(
                                             }
 
                                             if (isExpanded) {
+                                                if (client.email.isNotBlank()) {
+                                                    Text(text = "✉️ ${client.email}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
                                                 Text(text = "🏛️ $inst", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 if (course == Client.NO_COURSE_LABEL) {
                                                     Text(text = "📚 Sem curso associado", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
@@ -703,6 +779,7 @@ fun ClientsScreen(
     // Add Client Dialog
     if (showAddDialog) {
         var name by remember { mutableStateOf("") }
+        var emailInput by remember { mutableStateOf("") }
         val addedPhones = remember { mutableStateListOf<PhoneEntry>() }
         var showNewNumberInput by remember { mutableStateOf(false) }
         var newNumberInput by remember { mutableStateOf("") }
@@ -712,7 +789,11 @@ fun ClientsScreen(
 
         val selectedInstitutions = remember { mutableStateMapOf<String, Boolean>() }
         val selectedCourses = remember { mutableStateMapOf<String, Boolean>() }
-        var amountDueInputFormatted by remember { mutableStateOf("5 000") }
+        var sameValueForAllCourses by remember { mutableStateOf(true) }
+        var amountDueInputFormatted by remember { mutableStateOf("0") }
+        var amountPaidInputFormatted by remember { mutableStateOf("0") }
+        val perCourseDue = remember { mutableStateMapOf<String, String>() }
+        val perCoursePaid = remember { mutableStateMapOf<String, String>() }
 
         var institutionsExpanded by remember { mutableStateOf(true) }
         var coursesExpanded by remember { mutableStateOf(true) }
@@ -781,6 +862,28 @@ fun ClientsScreen(
                             onValueChange = { name = it },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (emailInput.isEmpty()) {
+                            Text("E-mail (opcional)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        }
+                        BasicTextField(
+                            value = emailInput,
+                            onValueChange = { emailInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
                         )
@@ -894,29 +997,59 @@ fun ClientsScreen(
                         }
                     }
 
-                    // Courses
+                    // Courses (dynamically adjusts height, shows up to 3 courses; scroll for more)
                     Text("Cursos:", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     val chosenInsts = selectedInstitutions.filter { it.value }.keys
-                    Box(modifier = Modifier.fillMaxWidth().heightIn(max = 100.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(4.dp)) {
-                        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            chosenInsts.forEach { inst ->
-                                val coursesForInst = viewModel.institutionCourses[inst] ?: emptyList()
-                                coursesForInst.forEach { course ->
+                    val availableCourseEntries = chosenInsts.flatMap { inst ->
+                        (viewModel.institutionCourses[inst] ?: emptyList()).map { course -> inst to course }
+                    }
+                    val chosenCourseKeysList = selectedCourses.filter { it.value }.keys.filter { key ->
+                        val inst = key.substringBefore("::", "")
+                        chosenInsts.contains(inst)
+                    }.distinct()
+                    val coursesBoxModifier = if (availableCourseEntries.size <= 3) {
+                        Modifier
+                            .fillMaxWidth()
+                            .wrapContentHeight()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .padding(4.dp)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .height(116.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .padding(4.dp)
+                    }
+                    Box(modifier = coursesBoxModifier) {
+                        if (availableCourseEntries.isEmpty()) {
+                            Text(
+                                text = "Selecione uma instituição para ver os cursos.",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(6.dp)
+                            )
+                        } else {
+                            val courseScrollState = rememberScrollState()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (availableCourseEntries.size > 3) Modifier.verticalScroll(courseScrollState) else Modifier),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                availableCourseEntries.forEach { (inst, course) ->
                                     val itemKey = "$inst::$course"
                                     val isSelected = selectedCourses[itemKey] == true
-                                    item {
-                                        Surface(
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { selectedCourses[itemKey] = !isSelected },
-                                            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).clickable { selectedCourses[itemKey] = !isSelected },
+                                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text("📚 $course ($inst)", fontSize = 10.sp, modifier = Modifier.weight(1f))
-                                                Checkbox(checked = isSelected, onCheckedChange = { selectedCourses[itemKey] = it }, modifier = Modifier.scale(0.55f))
-                                            }
+                                            Text("📚 $course ($inst)", fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Checkbox(checked = isSelected, onCheckedChange = { selectedCourses[itemKey] = it }, modifier = Modifier.scale(0.55f))
                                         }
                                     }
                                 }
@@ -924,26 +1057,154 @@ fun ClientsScreen(
                         }
                     }
 
-                    // Amount Due
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (amountDueInputFormatted.isEmpty()) {
-                            Text("Valor a Pagar (MT)", fontSize = 12.sp)
+                    // Value Mode Radio Buttons (mutually exclusive)
+                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { sameValueForAllCourses = true },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = sameValueForAllCourses,
+                                onClick = { sameValueForAllCourses = true }
+                            )
+                            Text("Mesmo valor para todos cursos", fontSize = 11.sp)
                         }
-                        BasicTextField(
-                            value = amountDueInputFormatted,
-                            onValueChange = { amountDueInputFormatted = formatInputDigits(it) },
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { sameValueForAllCourses = false },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = !sameValueForAllCourses,
+                                onClick = { sameValueForAllCourses = false }
+                            )
+                            Text("Valores diferentes para todos cursos", fontSize = 11.sp)
+                        }
+                    }
+
+                    val valuesEnabled = chosenCourseKeysList.isNotEmpty()
+                    if (sameValueForAllCourses) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp)
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("∑", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                BasicTextField(
+                                    value = amountDueInputFormatted,
+                                    onValueChange = { if (valuesEnabled) amountDueInputFormatted = formatInputDigits(it).ifEmpty { "0" } },
+                                    enabled = valuesEnabled,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    cursorBrush = SolidColor(Color.White),
+                                    textStyle = LocalTextStyle.current.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                )
+                            }
+                            Text("Pago:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                BasicTextField(
+                                    value = amountPaidInputFormatted,
+                                    onValueChange = { if (valuesEnabled) amountPaidInputFormatted = formatInputDigits(it).ifEmpty { "0" } },
+                                    enabled = valuesEnabled,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    textStyle = LocalTextStyle.current.copy(
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
+                            }
+                        }
+                    } else {
+                        if (chosenCourseKeysList.isEmpty()) {
+                            Text(
+                                text = "Selecione pelo menos um curso para definir os valores.",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            chosenCourseKeysList.forEach { key ->
+                                val inst = key.substringBefore("::")
+                                val course = key.substringAfter("::")
+                                val dueVal = perCourseDue[key] ?: "0"
+                                val paidVal = perCoursePaid[key] ?: "0"
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("📚 $course ($inst)", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text("∑", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(34.dp)
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 8.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            BasicTextField(
+                                                value = dueVal,
+                                                onValueChange = { perCourseDue[key] = formatInputDigits(it).ifEmpty { "0" } },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                cursorBrush = SolidColor(Color.White),
+                                                textStyle = LocalTextStyle.current.copy(
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            )
+                                        }
+                                        Text("Pago:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(34.dp)
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 8.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            BasicTextField(
+                                                value = paidVal,
+                                                onValueChange = { perCoursePaid[key] = formatInputDigits(it).ifEmpty { "0" } },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                textStyle = LocalTextStyle.current.copy(
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -956,9 +1217,43 @@ fun ClientsScreen(
                             chosenInstsList.contains(inst)
                         }.distinct()
                         val chosenCoursesList = chosenCourseKeys.map { it.split("::").getOrNull(1) ?: it }.distinct()
-                        val parsedAmount = parseInputDigits(amountDueInputFormatted)
+                        val finalDue: Double
+                        val initialPayments: List<PaymentInstallment>
+                        val finalPaid: Double
+                        if (sameValueForAllCourses) {
+                            finalDue = parseInputDigits(amountDueInputFormatted)
+                            val paidAmt = parseInputDigits(amountPaidInputFormatted)
+                            finalPaid = paidAmt
+                            initialPayments = if (paidAmt > 0.0) {
+                                listOf(
+                                    PaymentInstallment(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        amount = paidAmt,
+                                        timestamp = System.currentTimeMillis(),
+                                        comment = "Pagamento inicial"
+                                    )
+                                )
+                            } else emptyList()
+                        } else {
+                            finalDue = chosenCourseKeys.sumOf { parseInputDigits(perCourseDue[it] ?: "0") }
+                            initialPayments = chosenCourseKeys.mapNotNull { key ->
+                                val paidAmt = parseInputDigits(perCoursePaid[key] ?: "0")
+                                if (paidAmt > 0.0) {
+                                    val courseName = key.substringAfter("::")
+                                    PaymentInstallment(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        amount = paidAmt,
+                                        timestamp = System.currentTimeMillis(),
+                                        comment = "Pagamento inicial ($courseName)"
+                                    )
+                                } else null
+                            }
+                            finalPaid = initialPayments.sumOf { it.amount }
+                        }
                         if (name.isBlank()) {
                             errorMessage = "Preencha o nome do cliente."
+                        } else if (!com.mattaatta.model.isValidOptionalEmail(emailInput)) {
+                            errorMessage = "E-mail inválido."
                         } else if (chosenInstsList.isEmpty()) {
                             errorMessage = "Selecione pelo menos uma instituição."
                         } else if (chosenCoursesList.isEmpty()) {
@@ -974,13 +1269,15 @@ fun ClientsScreen(
                                 disciplines = autoDisciplines,
                                 year = "1º Ano",
                                 examDate = LocalDate.now().plusDays(30),
-                                amountDue = if (parsedAmount > 0.0) parsedAmount else 5000.0,
-                                amountPaid = 0.0,
+                                amountDue = finalDue,
+                                amountPaid = finalPaid,
                                 results = "Pendente",
                                 playerHasCamera = true,
                                 phoneReachable = true,
                                 earphoneConnected = false,
-                                galleryConsent = true
+                                galleryConsent = true,
+                                payments = initialPayments,
+                                email = emailInput.trim()
                             )
                             viewModel.addClient(newClient)
                             showAddDialog = false
@@ -1082,7 +1379,7 @@ fun ClientsScreen(
                         text = currentClient.name,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (currentClient.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         textDecoration = TextDecoration.Underline,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1266,7 +1563,17 @@ fun ClientsScreen(
                                                             )
                                                         }
                                                     } else {
-                                                        Text("#${idx + 1}: ${formatCurrency(p.amount, viewModel.maskFinancialInfo)}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                        val isRefundEntry = p.amount < 0.0
+                                                        Text(
+                                                            text = if (isRefundEntry) {
+                                                                "#${idx + 1} (Devolução): ${formatCurrency(p.amount, viewModel.maskFinancialInfo)}"
+                                                            } else {
+                                                                "#${idx + 1}: ${formatCurrency(p.amount, viewModel.maskFinancialInfo)}"
+                                                            },
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 12.sp,
+                                                            color = if (isRefundEntry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                                        )
                                                     }
 
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1328,29 +1635,60 @@ fun ClientsScreen(
                         }
                     }
 
+                    val isDeactivated = !currentClient.active
+                    val canRegisterEntry = !isDeactivated || currentClient.totalPaid > 0.001
+
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text("Registar Nova Prestação:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(
+                        text = if (isDeactivated) {
+                            "Registar Devolução (diminui o Total Pago):"
+                        } else {
+                            "Registar Nova Prestação:"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = if (isDeactivated) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    )
+                    if (isDeactivated && !canRegisterEntry) {
+                        Text(
+                            text = "Cliente desativado com Total Pago 0,00 MT. Não é necessário registar nenhuma prestação.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
 
                     // Numeric input field with digit formatting during insertion
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(36.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .border(
+                                1.dp,
+                                if (canRegisterEntry) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                RoundedCornerShape(8.dp)
+                            )
                             .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (paymentAmountFormatted.isEmpty()) {
-                            Text("Valor da prestação (MT)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                            Text(
+                                text = if (isDeactivated) "Valor da devolução (MT)" else "Valor da prestação (MT)",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (canRegisterEntry) 0.6f else 0.35f)
+                            )
                         }
                         BasicTextField(
                             value = paymentAmountFormatted,
-                            onValueChange = { paymentAmountFormatted = formatInputDigits(it) },
+                            onValueChange = { if (canRegisterEntry) paymentAmountFormatted = formatInputDigits(it) },
+                            enabled = canRegisterEntry,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                            textStyle = LocalTextStyle.current.copy(
+                                fontSize = 12.sp,
+                                color = if (canRegisterEntry) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            )
                         )
                     }
 
@@ -1359,20 +1697,32 @@ fun ClientsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(36.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .border(
+                                1.dp,
+                                if (canRegisterEntry) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                RoundedCornerShape(8.dp)
+                            )
                             .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (paymentCommentInput.isEmpty()) {
-                            Text("Comentário / Observação (Opcional)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                            Text(
+                                "Comentário / Observação (Opcional)",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (canRegisterEntry) 0.6f else 0.35f)
+                            )
                         }
                         BasicTextField(
                             value = paymentCommentInput,
-                            onValueChange = { paymentCommentInput = it },
+                            onValueChange = { if (canRegisterEntry) paymentCommentInput = it },
+                            enabled = canRegisterEntry,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                            textStyle = LocalTextStyle.current.copy(
+                                fontSize = 12.sp,
+                                color = if (canRegisterEntry) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            )
                         )
                     }
 
@@ -1483,9 +1833,11 @@ fun ClientsScreen(
             },
             confirmButton = {
                 val parsedAmount = parseInputDigits(paymentAmountFormatted)
+                val isDeactivated = !currentClient.active
+                val canRegisterEntry = !isDeactivated || currentClient.totalPaid > 0.001
                 Button(
                     onClick = {
-                        if (parsedAmount > 0.0) {
+                        if (canRegisterEntry && parsedAmount > 0.0) {
                             val selectedRoutes = mutableListOf<Route>()
                             if (routeSimChecked) selectedRoutes.add(Route.SIM)
                             if (routeAppDiretoChecked) selectedRoutes.add(Route.APP_DIRETO)
@@ -1496,9 +1848,9 @@ fun ClientsScreen(
                             paymentCommentInput = ""
                         }
                     },
-                    enabled = parseInputDigits(paymentAmountFormatted) > 0.0
+                    enabled = canRegisterEntry && parseInputDigits(paymentAmountFormatted) > 0.0
                 ) {
-                    Text("Confirmar Pagamento")
+                    Text(if (isDeactivated) "Confirmar Devolução" else "Confirmar Pagamento")
                 }
             },
             dismissButton = {
@@ -1632,6 +1984,8 @@ fun ClientsScreen(
         var editPhoneStringInput by remember { mutableStateOf("") }
         var originalPhoneBeforeEdit by remember { mutableStateOf<Phone?>(null) }
 
+        var editedActive by remember(client.id) { mutableStateOf(client.active) }
+        var editedEmail by remember(client.id) { mutableStateOf(client.email) }
         AlertDialog(
             onDismissRequest = { clientToEdit = null },
             title = { Text("Editar dados do cliente", maxLines = 1, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
@@ -1651,7 +2005,51 @@ fun ClientsScreen(
                             textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(34.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (editedEmail.isEmpty()) {
+                            Text("E-mail (opcional)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        }
+                        BasicTextField(
+                            value = editedEmail,
+                            onValueChange = { editedEmail = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { editedActive = !editedActive },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (editedActive) "Cliente Ativo" else "Cliente Desativado (Devolução)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (editedActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = if (editedActive) "Incluído em Total a Receber" else "Cada prestação registada diminui o Total Pago",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = editedActive,
+                            onCheckedChange = { editedActive = it }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     Column(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()).imePadding(),
@@ -2073,7 +2471,9 @@ fun ClientsScreen(
                             courses = newCourses,
                             courseKeys = newCoursesKeys,
                             disciplines = newDiscs,
-                            amountDue = if (parsedAmount > 0.0) parsedAmount else client.amountDue
+                            amountDue = if (parsedAmount > 0.0) parsedAmount else client.amountDue,
+                            active = editedActive,
+                            email = if (com.mattaatta.model.isValidOptionalEmail(editedEmail)) editedEmail.trim() else client.email
                         )
                         viewModel.updateClient(updated)
                         clientToEdit = null
@@ -2111,6 +2511,620 @@ fun ClientsScreen(
             )
         }
     }
+
+    // Operator Dialog: Generated single-use 24h Intake Invite
+    intakeInviteDialogUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { intakeInviteDialogUri = null },
+            title = { Text("Convite de Atualização (24h)", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Envie este código único para $intakeInviteDialogClientName. Expira em 24 horas e só pode ser usado uma vez. Os dados chegam cifrados (E2EE) e ficam sujeitos à sua aprovação.",
+                        fontSize = 12.sp
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(uri, fontSize = 10.sp, modifier = Modifier.padding(8.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(uri))
+                    profileRequestActionFeedback = "Convite copiado para a área de transferência."
+                    intakeInviteDialogUri = null
+                }) {
+                    Text("Copiar Código")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { intakeInviteDialogUri = null }) {
+                    Text("Fechar")
+                }
+            }
+        )
+    }
+
+    // Operator Dialog: Review Pending Remote Profile Addition Requests
+    if (showPendingProfileRequestsDialog) {
+        var rejectTarget by remember { mutableStateOf<com.mattaatta.model.ProfileUpdateRequest?>(null) }
+        var rejectReason by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showPendingProfileRequestsDialog = false },
+            title = { Text("Pedidos de Adição de Dados (${viewModel.pendingProfileRequests.size})", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                if (viewModel.pendingProfileRequests.isEmpty()) {
+                    Text("Nenhum pedido pendente.", fontSize = 12.sp)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        viewModel.pendingProfileRequests.forEach { req ->
+                            val targetClient = viewModel.clients.find { it.id == req.clientId }
+                            val payload = req.payload
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "${targetClient?.name ?: "Cliente #${req.clientId ?: "?"}"} • ${if (req.source == "INTAKE") "Convite único" else "Canal E2EE"}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    if (payload != null) {
+                                        val modeLabel = when {
+                                            payload.allowUpdateExisting && payload.allowAddNew -> "Atualizar, remover e adicionar"
+                                            payload.allowUpdateExisting -> "Atualizar/remover existentes"
+                                            else -> "Apenas adições"
+                                        }
+                                        Text(
+                                            text = "Modo: $modeLabel",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        val proposedClient = targetClient?.let { com.mattaatta.model.applyProfileChange(it, payload) }
+                                        if (targetClient != null && proposedClient != null) {
+                                            if (targetClient.email != proposedClient.email) {
+                                                Text(
+                                                    "E-mail: ${targetClient.email.ifBlank { "(vazio)" }} → ${proposedClient.email.ifBlank { "(removido)" }}",
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                            val oldPhones = targetClient.phones.map { it.number }
+                                            val newPhones = proposedClient.phones.map { it.number }
+                                            val addedPhones = newPhones.filter { it !in oldPhones }
+                                            val removedPhones = oldPhones.filter { it !in newPhones }
+                                            if (addedPhones.isNotEmpty()) {
+                                                Text("+ Telefones: ${addedPhones.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                            if (removedPhones.isNotEmpty()) {
+                                                Text("− Telefones: ${removedPhones.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                            }
+                                            val addedInsts = proposedClient.institutions.filter { it !in targetClient.institutions }
+                                            val removedInsts = targetClient.institutions.filter { it !in proposedClient.institutions }
+                                            if (addedInsts.isNotEmpty()) {
+                                                Text("+ Instituições: ${addedInsts.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                            if (removedInsts.isNotEmpty()) {
+                                                Text("− Instituições: ${removedInsts.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                            }
+                                            val addedCourses = proposedClient.courses.filter { it !in targetClient.courses }
+                                            val removedCourses = targetClient.courses.filter { it !in proposedClient.courses }
+                                            if (addedCourses.isNotEmpty()) {
+                                                Text("+ Cursos: ${addedCourses.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                            if (removedCourses.isNotEmpty()) {
+                                                Text("− Cursos: ${removedCourses.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                            }
+                                            val addedDiscs = proposedClient.disciplines.filter { it !in targetClient.disciplines }
+                                            val removedDiscs = targetClient.disciplines.filter { it !in proposedClient.disciplines }
+                                            if (addedDiscs.isNotEmpty()) {
+                                                Text("+ Disciplinas: ${addedDiscs.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                            if (removedDiscs.isNotEmpty()) {
+                                                Text("− Disciplinas: ${removedDiscs.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                            }
+                                        } else {
+                                            if (!payload.email.isNullOrBlank()) Text("E-mail: ${payload.email}", fontSize = 12.sp)
+                                            if (payload.phones.isNotEmpty()) Text("Telefones: ${payload.phones.joinToString(", ") { it.number }}", fontSize = 12.sp)
+                                            if (payload.institutions.isNotEmpty()) Text("Instituições: ${payload.institutions.joinToString(", ")}", fontSize = 12.sp)
+                                            if (payload.courses.isNotEmpty()) Text("Cursos: ${payload.courses.joinToString(", ")}", fontSize = 12.sp)
+                                            if (payload.disciplines.isNotEmpty()) Text("Disciplinas: ${payload.disciplines.joinToString(", ")}", fontSize = 12.sp)
+                                        }
+                                    }
+                                    Text(
+                                        "Valores financeiros e estado administrativo nunca são alterados pelo cliente.",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                viewModel.approveProfileUpdateRequest(req) { _, msg ->
+                                                    profileRequestActionFeedback = msg
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f).height(34.dp),
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text("Aprovar", fontSize = 11.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                rejectTarget = req
+                                                rejectReason = ""
+                                            },
+                                            modifier = Modifier.weight(1f).height(34.dp),
+                                            contentPadding = PaddingValues(0.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                        ) {
+                                            Text("Rejeitar", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPendingProfileRequestsDialog = false }) {
+                    Text("Fechar")
+                }
+            },
+            dismissButton = {}
+        )
+
+        rejectTarget?.let { req ->
+            AlertDialog(
+                onDismissRequest = { rejectTarget = null },
+                title = { Text("Rejeitar Pedido", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+                text = {
+                    OutlinedTextField(
+                        value = rejectReason,
+                        onValueChange = { rejectReason = it },
+                        label = { Text("Motivo (opcional)") },
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.rejectProfileUpdateRequest(req, rejectReason) { _, msg ->
+                                profileRequestActionFeedback = msg
+                            }
+                            rejectTarget = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text("Confirmar Rejeição")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { rejectTarget = null }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RemoteProfileAdditionDialog(
+    viewModel: MainViewModel,
+    title: String,
+    existingClient: Client? = null,
+    allowUpdateExisting: Boolean = false,
+    allowAddNew: Boolean = true,
+    onDismiss: () -> Unit,
+    onSubmit: (com.mattaatta.model.ProfileAdditionPayload, (Boolean, String) -> Unit) -> Unit
+) {
+    val catalogInsts = viewModel.clientCatalogInstitutions
+    val catalogCourses = viewModel.clientCatalogCourses
+    val catalogDiscs = viewModel.clientCatalogCourseDisciplines
+
+    val existingInstSet = existingClient?.institutions?.toSet() ?: emptySet()
+    val existingCourseKeySet = existingClient?.courseKeys?.toSet() ?: emptySet()
+    val existingDiscSet = existingClient?.disciplines?.toSet() ?: emptySet()
+    val existingPhoneKeys = existingClient?.phones?.map { it.number.replace(Regex("\\s+"), "") }?.toSet() ?: emptySet()
+
+    var emailInput by remember(existingClient?.id) { mutableStateOf(existingClient?.email ?: "") }
+    var phoneInput by remember { mutableStateOf("") }
+    val phonesList = remember(existingClient?.id) {
+        mutableStateListOf<Phone>().apply {
+            existingClient?.phones?.let { addAll(it) }
+        }
+    }
+    val selectedInsts = remember(existingClient?.id, catalogInsts) {
+        mutableStateMapOf<String, Boolean>().apply {
+            existingClient?.institutions?.filter { it in catalogInsts }?.forEach { put(it, true) }
+        }
+    }
+    val selectedCourses = remember(existingClient?.id, catalogCourses) {
+        mutableStateMapOf<String, Boolean>().apply {
+            existingClient?.courseKeys?.forEach { key ->
+                val inst = key.substringBefore("::")
+                val course = key.substringAfter("::")
+                if (catalogCourses[inst]?.contains(course) == true) put(key, true)
+            }
+        }
+    }
+    val selectedDiscs = remember(existingClient?.id, catalogDiscs) {
+        mutableStateMapOf<String, Boolean>().apply {
+            existingClient?.disciplines?.forEach { put(it, true) }
+        }
+    }
+
+    var instDropdownExpanded by remember { mutableStateOf(false) }
+    var courseDropdownExpanded by remember { mutableStateOf(false) }
+    var discDropdownExpanded by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    val chosenInsts = selectedInsts.filter { it.value }.keys.toList()
+    val availableCourseKeys = chosenInsts.flatMap { inst ->
+        (catalogCourses[inst] ?: emptyList()).map { course -> "$inst::$course" }
+    }.distinct()
+    val chosenCourseKeys = selectedCourses.filter { it.value && it.key in availableCourseKeys }.keys.toList()
+    val availableDiscs = chosenCourseKeys.flatMap { key ->
+        catalogDiscs[key] ?: emptyList()
+    }.distinct()
+
+    val instOptions = if (allowAddNew) catalogInsts else catalogInsts.filter { it in existingInstSet }
+    val courseKeyOptions = if (allowAddNew) availableCourseKeys else availableCourseKeys.filter { it in existingCourseKeySet }
+    val discOptions = if (allowAddNew) availableDiscs else availableDiscs.filter { it in existingDiscSet }
+
+    AlertDialog(
+        onDismissRequest = { if (!submitting) onDismiss() },
+        title = { Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val modeDesc = when {
+                    allowUpdateExisting && allowAddNew -> "Pode alterar, apagar dados existentes e adicionar novos dados."
+                    allowUpdateExisting -> "Pode alterar ou apagar apenas dados existentes."
+                    else -> "Pode apenas adicionar novos dados (dados existentes ficam bloqueados)."
+                }
+                Text(
+                    "$modeDesc Tudo é enviado cifrado ponta-a-ponta e sujeito à aprovação do operador.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = emailInput,
+                    onValueChange = { emailInput = it },
+                    enabled = allowUpdateExisting || (existingClient?.email.isNullOrBlank() && allowAddNew),
+                    label = { Text("E-mail (opcional — para confirmações)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Telefones
+                Text("Telefone(s):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                if (allowAddNew) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = phoneInput,
+                            onValueChange = { phoneInput = it },
+                            label = { Text("Novo número") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val clean = phoneInput.trim()
+                                val key = clean.replace(Regex("\\s+"), "")
+                                if (clean.replace(Regex("[^0-9+]"), "").length >= 6 &&
+                                    phonesList.none { it.number.replace(Regex("\\s+"), "") == key }
+                                ) {
+                                    phonesList.add(Phone(number = clean, encrypted = false))
+                                    phoneInput = ""
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) {
+                            Text("+")
+                        }
+                    }
+                }
+                phonesList.forEachIndexed { idx, p ->
+                    val isExistingPhone = p.number.replace(Regex("\\s+"), "") in existingPhoneKeys
+                    val canRemove = allowUpdateExisting || !isExistingPhone
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("📱 ${p.number}", fontSize = 12.sp)
+                        if (canRemove) {
+                            TextButton(onClick = { phonesList.removeAt(idx) }) {
+                                Text("Remover", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                            }
+                        } else {
+                            Text("Fixo", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+
+                if (catalogInsts.isEmpty()) {
+                    Text(
+                        "Catálogo do operador ainda não sincronizado. Aguarde a ligação ou contacte o operador.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                } else {
+                    // 1. Dropdown de Instituições
+                    Text("Instituições (operador):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { instDropdownExpanded = true },
+                            enabled = instOptions.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (chosenInsts.isEmpty()) "Selecionar instituição..." else "${chosenInsts.size} selecionada(s)",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = instDropdownExpanded,
+                            onDismissRequest = { instDropdownExpanded = false }
+                        ) {
+                            instOptions.forEach { inst ->
+                                val isSelected = selectedInsts[inst] == true
+                                val isLocked = !allowUpdateExisting && inst in existingInstSet
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Checkbox(checked = isSelected, onCheckedChange = null, enabled = !isLocked)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(if (isLocked) "$inst (existente)" else inst, fontSize = 12.sp)
+                                        }
+                                    },
+                                    enabled = !isLocked,
+                                    onClick = {
+                                        if (!isLocked) selectedInsts[inst] = !isSelected
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (chosenInsts.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            chosenInsts.forEach { inst ->
+                                val isLocked = !allowUpdateExisting && inst in existingInstSet
+                                InputChip(
+                                    selected = true,
+                                    onClick = { if (!isLocked) selectedInsts[inst] = false },
+                                    label = { Text(inst, fontSize = 11.sp) },
+                                    trailingIcon = if (!isLocked) {
+                                        { Icon(Icons.Default.Close, contentDescription = "Remover", modifier = Modifier.size(14.dp)) }
+                                    } else null
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. Dropdown de Cursos
+                    Text("Cursos (operador):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { courseDropdownExpanded = true },
+                            enabled = courseKeyOptions.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = when {
+                                        chosenInsts.isEmpty() -> "Escolha primeiro uma instituição"
+                                        courseKeyOptions.isEmpty() -> "Sem cursos disponíveis"
+                                        chosenCourseKeys.isEmpty() -> "Selecionar curso..."
+                                        else -> "${chosenCourseKeys.size} selecionado(s)"
+                                    },
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = courseDropdownExpanded,
+                            onDismissRequest = { courseDropdownExpanded = false }
+                        ) {
+                            courseKeyOptions.forEach { key ->
+                                val inst = key.substringBefore("::")
+                                val course = key.substringAfter("::")
+                                val isSelected = selectedCourses[key] == true
+                                val isLocked = !allowUpdateExisting && key in existingCourseKeySet
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Checkbox(checked = isSelected, onCheckedChange = null, enabled = !isLocked)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("$course ($inst)", fontSize = 12.sp)
+                                        }
+                                    },
+                                    enabled = !isLocked,
+                                    onClick = {
+                                        if (!isLocked) selectedCourses[key] = !isSelected
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (chosenCourseKeys.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            chosenCourseKeys.forEach { key ->
+                                val course = key.substringAfter("::")
+                                val isLocked = !allowUpdateExisting && key in existingCourseKeySet
+                                InputChip(
+                                    selected = true,
+                                    onClick = { if (!isLocked) selectedCourses[key] = false },
+                                    label = { Text(course, fontSize = 11.sp) },
+                                    trailingIcon = if (!isLocked) {
+                                        { Icon(Icons.Default.Close, contentDescription = "Remover", modifier = Modifier.size(14.dp)) }
+                                    } else null
+                                )
+                            }
+                        }
+                    }
+
+                    // 3. Dropdown de Disciplinas
+                    Text("Disciplinas (operador):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    val chosenDiscList = selectedDiscs.filter { it.value && it.key in availableDiscs }.keys.toList()
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { discDropdownExpanded = true },
+                            enabled = discOptions.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = when {
+                                        chosenCourseKeys.isEmpty() -> "Escolha primeiro um curso"
+                                        discOptions.isEmpty() -> "Sem disciplinas disponíveis"
+                                        chosenDiscList.isEmpty() -> "Selecionar disciplina..."
+                                        else -> "${chosenDiscList.size} selecionada(s)"
+                                    },
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = discDropdownExpanded,
+                            onDismissRequest = { discDropdownExpanded = false }
+                        ) {
+                            discOptions.forEach { disc ->
+                                val isSelected = selectedDiscs[disc] == true
+                                val isLocked = !allowUpdateExisting && disc in existingDiscSet
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Checkbox(checked = isSelected, onCheckedChange = null, enabled = !isLocked)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(disc, fontSize = 12.sp)
+                                        }
+                                    },
+                                    enabled = !isLocked,
+                                    onClick = {
+                                        if (!isLocked) selectedDiscs[disc] = !isSelected
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (chosenDiscList.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            chosenDiscList.forEach { disc ->
+                                val isLocked = !allowUpdateExisting && disc in existingDiscSet
+                                InputChip(
+                                    selected = true,
+                                    onClick = { if (!isLocked) selectedDiscs[disc] = false },
+                                    label = { Text(disc, fontSize = 11.sp) },
+                                    trailingIcon = if (!isLocked) {
+                                        { Icon(Icons.Default.Close, contentDescription = "Remover", modifier = Modifier.size(14.dp)) }
+                                    } else null
+                                )
+                            }
+                        }
+                    }
+                }
+
+                feedback?.let { msg ->
+                    Text(msg, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !submitting,
+                onClick = {
+                    val chosenCourseNames = chosenCourseKeys.map { it.substringAfter("::") }.distinct()
+                    val chosenDiscList = selectedDiscs.filter { it.value && it.key in availableDiscs }.keys.toList()
+                    val finalPhones = phonesList.toMutableList()
+                    if (allowAddNew) {
+                        val typed = phoneInput.trim()
+                        val key = typed.replace(Regex("\\s+"), "")
+                        if (typed.replace(Regex("[^0-9+]"), "").length >= 6 &&
+                            finalPhones.none { it.number.replace(Regex("\\s+"), "") == key }
+                        ) {
+                            finalPhones.add(Phone(number = typed, encrypted = false))
+                        }
+                    }
+                    val payload = com.mattaatta.model.ProfileAdditionPayload(
+                        email = emailInput.trim().takeIf { it.isNotEmpty() },
+                        phones = finalPhones,
+                        institutions = chosenInsts,
+                        courses = chosenCourseNames,
+                        courseKeys = chosenCourseKeys,
+                        disciplines = chosenDiscList,
+                        allowUpdateExisting = allowUpdateExisting,
+                        allowAddNew = allowAddNew
+                    )
+                    submitting = true
+                    feedback = null
+                    onSubmit(payload) { ok, msg ->
+                        submitting = false
+                        if (ok) {
+                            onDismiss()
+                        } else {
+                            feedback = msg
+                        }
+                    }
+                }
+            ) {
+                Text(if (submitting) "A enviar..." else "Enviar Pedido")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !submitting, onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
 }
 
 @Composable
@@ -2125,6 +3139,16 @@ fun ClientSelfProfileView(
 
     val currentClient = viewModel.pairedClientProfile ?: legacyClient
     val isPaired = activeE2eeLink != null || (viewModel.clientLinked && currentClient != null)
+    var showPairedAddDialog by remember { mutableStateOf(false) }
+    var showConfirmUpdateDialog by remember { mutableStateOf(false) }
+    var modeUpdateExisting by remember { mutableStateOf(false) }
+    var modeAddNew by remember { mutableStateOf(true) }
+    var clientActionFeedback by remember { mutableStateOf<String?>(null) }
+    var showIntakeCodeDialog by remember { mutableStateOf(false) }
+    var intakeCodeInput by remember { mutableStateOf("") }
+    var intakeValidating by remember { mutableStateOf(false) }
+    var intakeError by remember { mutableStateOf<String?>(null) }
+    var validatedIntakeUri by remember { mutableStateOf<String?>(null) }
 
     if (!isPaired) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -2143,8 +3167,126 @@ fun ClientSelfProfileView(
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
                     )
+                    Button(
+                        onClick = {
+                            intakeError = null
+                            showConfirmUpdateDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Atualizar meus dados")
+                    }
+                    clientActionFeedback?.let { msg ->
+                        Text(msg, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
+                    }
                 }
             }
+        }
+
+        if (showIntakeCodeDialog) {
+            AlertDialog(
+                onDismissRequest = { if (!intakeValidating) showIntakeCodeDialog = false },
+                title = { Text("Código de Convite (24h)", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Cole o código recebido do operador (uso único).", fontSize = 12.sp)
+                        OutlinedTextField(
+                            value = intakeCodeInput,
+                            onValueChange = { intakeCodeInput = it },
+                            label = { Text("mattaatta://intake?...") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        intakeError?.let { err ->
+                            Text(err, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !intakeValidating && intakeCodeInput.isNotBlank(),
+                        onClick = {
+                            val code = intakeCodeInput.trim()
+                            intakeValidating = true
+                            intakeError = null
+                            viewModel.fetchIntakeCatalog(code) { ok, err ->
+                                intakeValidating = false
+                                if (ok) {
+                                    validatedIntakeUri = code
+                                    showIntakeCodeDialog = false
+                                } else {
+                                    intakeError = err ?: "Convite inválido."
+                                }
+                            }
+                        }
+                    ) {
+                        Text(if (intakeValidating) "A validar..." else "Continuar")
+                    }
+                },
+                dismissButton = {
+                    TextButton(enabled = !intakeValidating, onClick = { showIntakeCodeDialog = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+
+        if (showConfirmUpdateDialog) {
+            AlertDialog(
+                onDismissRequest = { showConfirmUpdateDialog = false },
+                title = { Text("Atualizar meus dados", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Selecione o que pretende fazer:", fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { modeUpdateExisting = !modeUpdateExisting },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = modeUpdateExisting, onCheckedChange = { modeUpdateExisting = it })
+                            Text("Atualizar dados existentes", fontSize = 13.sp)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { modeAddNew = !modeAddNew },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = modeAddNew, onCheckedChange = { modeAddNew = it })
+                            Text("Adicionar novos dados", fontSize = 13.sp)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = modeUpdateExisting || modeAddNew,
+                        onClick = {
+                            showConfirmUpdateDialog = false
+                            showIntakeCodeDialog = true
+                        }
+                    ) {
+                        Text("Continuar")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showConfirmUpdateDialog = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+
+        validatedIntakeUri?.let { uri ->
+            RemoteProfileAdditionDialog(
+                viewModel = viewModel,
+                title = "Atualizar meus dados",
+                existingClient = currentClient,
+                allowUpdateExisting = modeUpdateExisting,
+                allowAddNew = modeAddNew,
+                onDismiss = { validatedIntakeUri = null },
+                onSubmit = { payload, cb ->
+                    viewModel.submitIntakeProfileAddition(uri, payload) { ok, msg ->
+                        if (ok) clientActionFeedback = msg
+                        cb(ok, msg)
+                    }
+                }
+            )
         }
         return
     }
@@ -2204,6 +3346,9 @@ fun ClientSelfProfileView(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(currentClient.name, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    if (currentClient.email.isNotBlank()) {
+                        Text("E-mail: ${currentClient.email}", fontSize = 13.sp)
+                    }
                     if (currentClient.phones.isNotEmpty()) {
                         Text(
                             "Telemóvel(eis): ${currentClient.phones.joinToString(", ") { it.number }}",
@@ -2265,10 +3410,95 @@ fun ClientSelfProfileView(
             }
         }
 
+        if (activeE2eeLink != null) {
+            viewModel.clientLatestProfileRequest?.let { req ->
+                val statusLabel = when (req.status) {
+                    "PENDING" -> "⏳ Último pedido: Pendente de aprovação do operador"
+                    "APPROVED" -> "✅ Último pedido: Aprovado e aplicado"
+                    "REJECTED" -> "⛔ Último pedido: Rejeitado${if (!req.reviewNote.isNullOrBlank()) " (${req.reviewNote})" else ""}"
+                    else -> "Estado: ${req.status}"
+                }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Text(statusLabel, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+            Button(
+                onClick = { showConfirmUpdateDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Atualizar meus dados")
+            }
+            clientActionFeedback?.let { msg ->
+                Text(msg, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+
         Text(
             text = "As mensagens recebidas pela app encontram-se na aba Mensagens.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    if (showConfirmUpdateDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfirmUpdateDialog = false },
+            title = { Text("Atualizar meus dados", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Selecione o que pretende fazer:", fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { modeUpdateExisting = !modeUpdateExisting },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = modeUpdateExisting, onCheckedChange = { modeUpdateExisting = it })
+                        Text("Atualizar dados existentes", fontSize = 13.sp)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { modeAddNew = !modeAddNew },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = modeAddNew, onCheckedChange = { modeAddNew = it })
+                        Text("Adicionar novos dados", fontSize = 13.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = modeUpdateExisting || modeAddNew,
+                    onClick = {
+                        showConfirmUpdateDialog = false
+                        showPairedAddDialog = true
+                    }
+                ) {
+                    Text("Continuar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmUpdateDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (showPairedAddDialog) {
+        RemoteProfileAdditionDialog(
+            viewModel = viewModel,
+            title = "Atualizar meus dados",
+            existingClient = currentClient,
+            allowUpdateExisting = modeUpdateExisting,
+            allowAddNew = modeAddNew,
+            onDismiss = { showPairedAddDialog = false },
+            onSubmit = { payload, cb ->
+                viewModel.submitPairedProfileAddition(payload) { ok, msg ->
+                    if (ok) clientActionFeedback = msg
+                    cb(ok, msg)
+                }
+            }
         )
     }
 }
