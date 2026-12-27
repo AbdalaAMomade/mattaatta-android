@@ -391,4 +391,39 @@ class ModelsAndBackupTest {
         )
         assertEquals(0.0, fullyRefunded.totalPaid, 0.001)
     }
+
+    @Test
+    fun financialYearHelperPicksClosestEpochAndFormatsTags() {
+        val today = LocalDate.of(2026, 12, 26)
+        fun mk(id: Int, date: LocalDate) = Client(
+            id = id,
+            name = "C$id",
+            phones = emptyList(),
+            institutions = emptyList(),
+            disciplines = emptyList(),
+            year = "",
+            examDate = date,
+            amountDue = 1000.0,
+            amountPaid = 0.0,
+            results = "",
+            playerHasCamera = false,
+            phoneReachable = true,
+            earphoneConnected = false,
+            galleryConsent = false
+        )
+
+        val clients = listOf(
+            mk(1, LocalDate.of(2025, 6, 1)),
+            mk(2, LocalDate.of(2026, 12, 30)),
+            mk(3, LocalDate.of(2027, 3, 15))
+        )
+        assertEquals(2026, com.mattaatta.model.FinancialYearHelper.closestEpochYear(clients, today))
+        assertEquals(2025, com.mattaatta.model.FinancialYearHelper.closestEpochYear(listOf(mk(1, LocalDate.of(2025, 6, 1))), today))
+
+        val available = setOf(2025, 2026, 2027)
+        assertEquals(setOf(2026), com.mattaatta.model.FinancialYearHelper.effectiveSelectedYears(emptySet(), available, 2026))
+        assertEquals(setOf(2025, 2027), com.mattaatta.model.FinancialYearHelper.effectiveSelectedYears(setOf(2025, 2027), available, 2026))
+        assertEquals(" (2025, 2027)", com.mattaatta.model.FinancialYearHelper.formatYearTag(setOf(2027, 2025), available))
+        assertEquals(" (Total Geral)", com.mattaatta.model.FinancialYearHelper.formatYearTag(available, available))
+    }
 }

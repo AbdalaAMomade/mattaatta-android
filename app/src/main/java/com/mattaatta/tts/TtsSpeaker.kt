@@ -73,6 +73,12 @@ object TtsSpeaker {
     var activeMessageId by mutableStateOf<String?>(null)
         private set
 
+    var lastDiagnosticStatus by mutableStateOf("Aguardando mensagem")
+        private set
+
+    var pendingQueueCount by mutableStateOf(0)
+        private set
+
     fun init(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
@@ -256,6 +262,7 @@ object TtsSpeaker {
             queueLoadedFromPrefs = true
             pendingQueue.clear()
             pendingQueue.addAll(SmsTtsParser.sortQueue(TtsPrefs.getPendingQueue(ctx)))
+            pendingQueueCount = pendingQueue.size
         }
     }
 
@@ -266,17 +273,26 @@ object TtsSpeaker {
         val sorted = SmsTtsParser.sortQueue(pendingQueue)
         pendingQueue.clear()
         pendingQueue.addAll(sorted)
+        pendingQueueCount = pendingQueue.size
         TtsPrefs.savePendingQueue(ctx, pendingQueue)
+        lastDiagnosticStatus = "Na fila (${pendingQueue.size} pendente(s))"
         Log.d(TAG, "Queued ${item.messageId} (priority=${item.priority}, queueSize=${pendingQueue.size})")
     }
 
     private fun dequeueAndStartNext(ctx: Context) {
         ensureQueueLoaded(ctx)
-        if (pendingQueue.isEmpty()) return
-        if (!HeadsetHelper.isHeadsetConnected(ctx)) return
+        if (pendingQueue.isEmpty()) {
+            pendingQueueCount = 0
+            return
+        }
+        if (!HeadsetHelper.isHeadsetConnected(ctx)) {
+            lastDiagnosticStatus = "Aguardando auricular (${pendingQueue.size} na fila)"
+            return
+        }
 
         while (pendingQueue.isNotEmpty()) {
             val next = pendingQueue.removeAt(0)
+            pendingQueueCount = pendingQueue.size
             TtsPrefs.savePendingQueue(ctx, pendingQueue)
             if (AutoDeleteHelper.isExpired(next.autoDeleteAtMs) || next.isComplete) {
                 continue
@@ -342,7 +358,9 @@ object TtsSpeaker {
                     enqueuedAtMs = System.currentTimeMillis()
                 )
                 // Não interrompe uma leitura em curso (ou a aguardar intervalo de repetição).
-                val isBusyWithAnother = activeMessageId != null &&
+                val headsetConnected = !requireHeadset || HeadsetHelper.isHeadsetConnected(ctx)
+                val isBusyWithAnother = headsetConnected &&
+                    activeMessageId != null &&
                     activeMessageId != messageId &&
                     (isSpeaking || scheduledRunnable != null || pendingTtsStart)
                 if (isBusyWithAnother) {
@@ -356,6 +374,7 @@ object TtsSpeaker {
                     } else {
                         TtsPrefs.savePendingRead(ctx, item)
                     }
+                    lastDiagnosticStatus = "Aguardando auricular"
                     Log.d(TAG, "Deferred TTS playback (headset not connected); saved for $messageId")
                     return@post
                 }
@@ -460,6 +479,7 @@ object TtsSpeaker {
             return
         }
         if (requireHeadsetForActive && !HeadsetHelper.isHeadsetConnected(ctx)) {
+            lastDiagnosticStatus = "Aguardando auricular"
             finishPlayback(clearPending = false)
             return
         }
@@ -467,6 +487,7 @@ object TtsSpeaker {
             activeMessageId?.let { id ->
                 ClientSmsInboxStore.markReadCompleted(ctx, id, System.currentTimeMillis())
             }
+            lastDiagnosticStatus = "Leitura concluída"
             finishPlayback(clearPending = true)
             return
         }
@@ -481,7 +502,7 @@ object TtsSpeaker {
         val pairPauseEnabled = TtsPrefs.getPairPauseEnabled(ctx)
         val pairPauseSeconds = TtsPrefs.getPairPauseSeconds(ctx)
         val parsedPairs = VoiceTokenParser.parsePairs(text = activeRawText)
-        if (parsedPairs != null && InstantVoiceCache.isReady(ctx)) {
+        if (parsedPairs != null && InstantVoiceCache.canPlayPairs(ctx, parsedPairs, bAsBebe, dAsDedo)) {
             buildSingleRepetitionClipQueue(
                 pairs = parsedPairs,
                 pairRepetitions = wordReps,
@@ -489,11 +510,13 @@ object TtsSpeaker {
                 pairPauseEnabled = pairPauseEnabled,
                 pairPauseSeconds = pairPauseSeconds
             )
+            lastDiagnosticStatus = "A ler via cache local (${String.format(Locale.getDefault(), "%.2f×", rate)})"
             isSpeaking = true
             playNextCachedClip()
             return
         }
 
+        lastDiagnosticStatus = "A ler via TTS do sistema"
         fallbackCurrentRepetitionToTts()
     }
 

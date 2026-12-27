@@ -52,9 +52,11 @@ fun MattaattaApp(
             }
             return@LaunchedEffect
         }
-        if (com.mattaatta.service.ClientTtsListenerService.isRunning) {
-            // Quando o serviço em segundo plano está ativo, ele é o leitor principal
-            // para evitar corrida ao marcar mensagens como vistas ou duplicar leitura.
+        if (com.mattaatta.service.ClientTtsListenerService.isRunning &&
+            com.mattaatta.service.ClientTtsListenerService.isListenerHealthy
+        ) {
+            // Só delega ao serviço quando ele está ativo e com listener Firestore saudável;
+            // caso contrário, a UI assume a leitura como fallback.
             seenMessageIds.addAll(messages.map { it.id })
             return@LaunchedEffect
         }

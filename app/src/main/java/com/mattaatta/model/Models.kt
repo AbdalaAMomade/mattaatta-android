@@ -276,6 +276,41 @@ data class ResendMessageRequest(
     val encrypt: Boolean = false
 )
 
+object FinancialYearHelper {
+    fun closestEpochYear(clients: List<Client>, today: LocalDate = LocalDate.now()): Int? {
+        if (clients.isEmpty()) return null
+        val nextUpcoming = clients
+            .map { it.examDate }
+            .filter { !it.isBefore(today) }
+            .minOrNull()
+        return nextUpcoming?.year ?: clients.maxOfOrNull { it.examDate.year }
+    }
+
+    fun effectiveSelectedYears(
+        savedYears: Set<Int>,
+        availableYears: Set<Int>,
+        defaultYear: Int?
+    ): Set<Int> {
+        if (availableYears.isEmpty()) return emptySet()
+        val valid = savedYears.intersect(availableYears)
+        if (valid.isNotEmpty()) return valid
+        return if (defaultYear != null && defaultYear in availableYears) {
+            setOf(defaultYear)
+        } else {
+            setOf(availableYears.max())
+        }
+    }
+
+    fun formatYearTag(selectedYears: Set<Int>, availableYears: Set<Int>): String {
+        if (availableYears.isEmpty() || selectedYears.isEmpty()) return ""
+        return if (availableYears.size > 1 && selectedYears.size == availableYears.size) {
+            " (Total Geral)"
+        } else {
+            " (${selectedYears.sorted().joinToString(", ")})"
+        }
+    }
+}
+
 data class ProfileAdditionPayload(
     val email: String? = null,
     val phones: List<Phone> = emptyList(),

@@ -370,6 +370,83 @@ fun ClientTtsSettingsCard(
                 } else {
                     true
                 }
+
+                // Multi-permission check for reliable locked-screen TTS (SMS, Notifications, Bluetooth)
+                val requiredPermissions = remember {
+                    buildList {
+                        add(Manifest.permission.RECEIVE_SMS)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            add(Manifest.permission.BLUETOOTH_CONNECT)
+                        }
+                    }
+                }
+                var permRefreshTick by remember { mutableStateOf(0) }
+                val missingPermissions = remember(permRefreshTick, hasReceiveSmsPerm) {
+                    requiredPermissions.filter { perm ->
+                        ContextCompat.checkSelfPermission(ttsContext, perm) != PackageManager.PERMISSION_GRANTED
+                    }
+                }
+                val multiPermLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { results ->
+                    hasReceiveSmsPerm = results[Manifest.permission.RECEIVE_SMS]
+                        ?: (ContextCompat.checkSelfPermission(ttsContext, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED)
+                    permRefreshTick++
+                }
+
+                if (missingPermissions.isNotEmpty() || !ignoringBattery) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "⚠️ Permissões em falta para leitura bloqueado:",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            if (missingPermissions.isNotEmpty()) {
+                                val names = missingPermissions.map {
+                                    when (it) {
+                                        Manifest.permission.RECEIVE_SMS -> "Receber SMS"
+                                        Manifest.permission.POST_NOTIFICATIONS -> "Notificações"
+                                        Manifest.permission.BLUETOOTH_CONNECT -> "Bluetooth"
+                                        else -> it
+                                    }
+                                }
+                                Text(
+                                    text = "• Falta: ${names.joinToString(", ")}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Button(
+                                    onClick = { multiPermLauncher.launch(missingPermissions.toTypedArray()) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(vertical = 4.dp)
+                                ) {
+                                    Text("Conceder Permissões em Falta", fontSize = 11.sp)
+                                }
+                            }
+                            if (!ignoringBattery) {
+                                Text(
+                                    text = "• Bateria ainda está com restrições.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OutlinedButton(
                     onClick = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -394,6 +471,44 @@ fun ClientTtsSettingsCard(
                         },
                         maxLines = 1,
                         fontSize = 11.sp
+                    )
+                }
+
+                HorizontalDivider()
+
+                val svcRunning = com.mattaatta.service.ClientTtsListenerService.isRunning
+                val svcHealthy = com.mattaatta.service.ClientTtsListenerService.isListenerHealthy
+                val svcError = com.mattaatta.service.ClientTtsListenerService.lastListenerError
+                val headsetOk = com.mattaatta.tts.HeadsetHelper.isHeadsetConnected(ttsContext)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        "Diagnóstico de Leitura",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "Serviço: ${if (svcRunning) "Ativo" else "Parado"} • Canal: ${if (svcHealthy) "Ligado" else svcError ?: "Desligado"}",
+                        fontSize = 11.sp,
+                        color = if (svcRunning && svcHealthy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                    )
+                    Text(
+                        "Auricular: ${if (headsetOk) "Ligado" else "Desligado"} • Fila: ${com.mattaatta.tts.TtsSpeaker.pendingQueueCount}",
+                        fontSize = 11.sp,
+                        color = if (headsetOk) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                    )
+                    Text(
+                        "Estado TTS: ${com.mattaatta.tts.TtsSpeaker.lastDiagnosticStatus}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Último SMS: ${com.mattaatta.service.SmsTtsReceiver.lastSmsDiagnostic}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

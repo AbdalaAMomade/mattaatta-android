@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Telephony
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -40,6 +42,7 @@ class ClientTtsListenerService : Service() {
     private var serviceWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var audioManager: AudioManager? = null
+    private var dynamicSmsReceiver: SmsTtsReceiver? = null
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -60,6 +63,9 @@ class ClientTtsListenerService : Service() {
     @Volatile
     private var isInitialized = false
     private var serviceStartMs: Long = 0L
+    private val reconnectHandler = Handler(Looper.getMainLooper())
+    private var reconnectAttempts = 0
+    private var reconnectRunnable: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -69,6 +75,23 @@ class ClientTtsListenerService : Service() {
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
+
+        // Regista receiver dinâmico de SMS enquanto o serviço está vivo (garante receção com ecrã bloqueado).
+        try {
+            val smsFilter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION).apply {
+                priority = 999
+            }
+            val receiver = SmsTtsReceiver()
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                smsFilter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            dynamicSmsReceiver = receiver
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed registering dynamic SmsTtsReceiver", e)
+        }
 
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         serviceWakeLock = pm?.newWakeLock(
@@ -110,6 +133,9 @@ class ClientTtsListenerService : Service() {
         if (activeChannel != link.channel) {
             attachListeners(link)
         }
+        if (HeadsetHelper.isHeadsetConnected(this)) {
+            TtsSpeaker.resumePendingIfReady(this)
+        }
         return START_STICKY
     }
 
@@ -142,10 +168,16 @@ class ClientTtsListenerService : Service() {
             .orderBy("ts", Query.Direction.DESCENDING)
             .addSnapshotListener { snap, e ->
                 if (e != null) {
-                    Log.w(TAG, "Messages listener error: ${e.code} ${e.message}")
+                    isListenerHealthy = false
+                    lastListenerError = "${e.code}: ${e.message ?: "erro"}"
+                    Log.w(TAG, "Messages listener error: $lastListenerError")
+                    scheduleListenerReconnect(link)
                     return@addSnapshotListener
                 }
                 if (snap == null) return@addSnapshotListener
+                isListenerHealthy = true
+                lastListenerError = null
+                reconnectAttempts = 0
 
                 // Cancela imediatamente qualquer leitura se a mensagem for apagada pelo operador / auto-exclusão.
                 snap.documentChanges
@@ -178,46 +210,55 @@ class ClientTtsListenerService : Service() {
 
                 if (toRead.isEmpty()) return@addSnapshotListener
                 val ordered = toRead.sortedBy { it.getLong("ts") ?: 0L }
-                TtsPrefs.markAllSeen(this, ordered.map { it.id })
 
                 ordered.forEach { doc ->
                     val remoteExpiryMs = doc.getLong("autoDeleteAtMs") ?: 0L
                     val autoDeleteMinutes = (doc.getLong("autoDeleteMinutes") ?: 0L).toInt()
-                    // Calcula a expiração localmente usando a duração em minutos para evitar
-                    // cortes prematuros quando os relógios do operador e do cliente diferem.
                     val effectiveExpiryMs = if (autoDeleteMinutes > 0) {
                         com.mattaatta.tts.AutoDeleteHelper.computeExpiryMs(System.currentTimeMillis(), autoDeleteMinutes)
                     } else {
                         remoteExpiryMs
                     }
                     if (com.mattaatta.tts.AutoDeleteHelper.isExpired(effectiveExpiryMs)) {
+                        TtsPrefs.markSeen(this, doc.id)
                         TtsSpeaker.cancelIfMessageDeleted(this, doc.id)
+                        Log.d(TAG, "Skipping expired message ${doc.id}")
                         return@forEach
                     }
 
                     val routeName = doc.getString("route") ?: Route.APP_DIRETO.name
                     val route = try { Route.valueOf(routeName) } catch (_: Exception) { Route.APP_DIRETO }
-                    val headsetOk = HeadsetHelper.isHeadsetConnected(this)
                     val isRouteEnabled = when (route) {
                         Route.APP_DIRETO -> TtsPrefs.getReadAppRoute(this)
                         Route.DIRECT_ENCRYPTED -> TtsPrefs.getReadEncryptedRoute(this)
                         else -> false
                     }
-                    if (!isRouteEnabled) return@forEach
+                    if (!isRouteEnabled) {
+                        Log.d(TAG, "Skipping message ${doc.id}: route $route disabled in settings")
+                        return@forEach
+                    }
 
                     val rawText = if (route == Route.DIRECT_ENCRYPTED) {
                         val cipher = doc.getString("cipher") ?: ""
-                        E2eeCrypto.decrypt(cipher, link.key) ?: ""
+                        val decrypted = E2eeCrypto.decrypt(cipher, link.key)
+                        if (decrypted.isNullOrBlank()) {
+                            Log.w(TAG, "Failed decrypting message ${doc.id} (not marking as seen)")
+                            lastListenerError = "Falha ao decifrar mensagem"
+                            return@forEach
+                        }
+                        decrypted
                     } else {
                         doc.getString("text") ?: ""
                     }
                     if (rawText.isNotBlank()) {
-                        // Mesmo se !headsetOk, TtsSpeaker guarda o estado pendente para iniciar assim que o auricular ligar.
+                        // Marca como vista apenas depois de validar rota, expiração e decifragem.
+                        TtsPrefs.markSeen(this, doc.id)
                         val readPriority = if (route == Route.DIRECT_ENCRYPTED) {
                             com.mattaatta.tts.ReadPriority.APP_ENCRYPTED
                         } else {
                             com.mattaatta.tts.ReadPriority.APP
                         }
+                        Log.i(TAG, "Enqueueing Firestore message ${doc.id} (route=$route, headset=${HeadsetHelper.isHeadsetConnected(this)})")
                         TtsSpeaker.speak(
                             context = this,
                             text = rawText,
@@ -229,18 +270,41 @@ class ClientTtsListenerService : Service() {
                             trackPending = true,
                             priority = readPriority
                         )
+                    } else {
+                        Log.w(TAG, "Skipping empty message ${doc.id}")
                     }
                 }
             }
     }
 
+    private fun scheduleListenerReconnect(link: ClientLink) {
+        reconnectRunnable?.let { reconnectHandler.removeCallbacks(it) }
+        val delayMs = when (reconnectAttempts) {
+            0 -> 5_000L
+            1 -> 15_000L
+            else -> 30_000L
+        }
+        reconnectAttempts++
+        val r = Runnable {
+            if (isRunning && loadClientLink()?.channel == link.channel) {
+                Log.i(TAG, "Reattaching Firestore listener (attempt=$reconnectAttempts)")
+                attachListeners(link)
+            }
+        }
+        reconnectRunnable = r
+        reconnectHandler.postDelayed(r, delayMs)
+    }
+
     private fun detachListeners() {
+        reconnectRunnable?.let { reconnectHandler.removeCallbacks(it) }
+        reconnectRunnable = null
         messagesListener?.remove()
         messagesListener = null
         docListener?.remove()
         docListener = null
         activeChannel = null
         isInitialized = false
+        isListenerHealthy = false
     }
 
     private fun createNotificationChannel() {
@@ -296,6 +360,10 @@ class ClientTtsListenerService : Service() {
         } catch (_: Exception) {}
         audioManager = null
         try {
+            dynamicSmsReceiver?.let { unregisterReceiver(it) }
+        } catch (_: Exception) {}
+        dynamicSmsReceiver = null
+        try {
             if (serviceWakeLock?.isHeld == true) serviceWakeLock?.release()
         } catch (_: Exception) {}
         serviceWakeLock = null
@@ -317,6 +385,14 @@ class ClientTtsListenerService : Service() {
 
         @Volatile
         var isRunning: Boolean = false
+            private set
+
+        @Volatile
+        var isListenerHealthy: Boolean = false
+            private set
+
+        @Volatile
+        var lastListenerError: String? = null
             private set
 
         fun start(context: Context) {

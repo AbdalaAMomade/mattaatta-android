@@ -19,8 +19,13 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.*
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -213,9 +218,15 @@ private fun writeDisciplinesReportPdf(
                 newPageIfNeeded(38f)
                 canvas.drawText("${item.discipline} (${item.totalClients})", margin, y, discPaint)
                 y += 15f
+                val showEntryCount = item.entries.size > 1
                 for (entry in item.entries) {
                     newPageIfNeeded(18f)
-                    canvas.drawText("• ${entry.dateTime}  |  ${entry.institution} (${entry.clients.size})", margin + 12f, y, entryPaint)
+                    val entryLine = if (showEntryCount) {
+                        "• ${entry.dateTime}  |  ${entry.institution} (${entry.clients.size})"
+                    } else {
+                        "• ${entry.dateTime}  |  ${entry.institution}"
+                    }
+                    canvas.drawText(entryLine, margin + 12f, y, entryPaint)
                     y += 14f
                     if (includeClientNames) {
                         for (c in entry.clients) {
@@ -268,6 +279,8 @@ fun ReportsScreen(
         buildActiveDisciplineReport(activeClients, viewModel)
     }
     var includeClientNamesInPdf by remember { mutableStateOf(false) }
+    var showConfirmExportPdfDialog by remember { mutableStateOf(false) }
+    var showPdfOptionsDialog by remember { mutableStateOf(false) }
     var pdfExportFeedback by remember { mutableStateOf<String?>(null) }
     var disciplineClientsDialogTitle by remember { mutableStateOf<String?>(null) }
     var disciplineClientsDialogList by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
@@ -281,9 +294,37 @@ fun ReportsScreen(
         }
     }
 
-    val totalDue = activeClients.sumOf { it.amountDue }
-    val totalPaid = clients.sumOf { it.totalPaid }
-    val totalOutstanding = maxOf(0.0, totalDue - activeClients.sumOf { it.totalPaid })
+    val dueByYear = activeClients.groupBy { it.examDate.year }.toSortedMap(compareByDescending { it })
+    val paidByYear = clients.groupBy { it.examDate.year }.toSortedMap(compareByDescending { it })
+    val outstandingByYear = activeClients.groupBy { it.examDate.year }.toSortedMap(compareByDescending { it })
+
+    val defaultDueYear = com.mattaatta.model.FinancialYearHelper.closestEpochYear(activeClients)
+    val defaultPaidYear = com.mattaatta.model.FinancialYearHelper.closestEpochYear(clients)
+
+    val effectiveDueYears = com.mattaatta.model.FinancialYearHelper.effectiveSelectedYears(
+        viewModel.selectedReportYearsDue, dueByYear.keys, defaultDueYear
+    )
+    val effectivePaidYears = com.mattaatta.model.FinancialYearHelper.effectiveSelectedYears(
+        viewModel.selectedReportYearsPaid, paidByYear.keys, defaultPaidYear
+    )
+    val effectiveOutstandingYears = com.mattaatta.model.FinancialYearHelper.effectiveSelectedYears(
+        viewModel.selectedReportYearsOutstanding, outstandingByYear.keys, defaultDueYear
+    )
+
+    val grandTotalDue = activeClients.sumOf { it.amountDue }
+    val grandTotalPaid = clients.sumOf { it.totalPaid }
+    val grandTotalOutstanding = maxOf(0.0, grandTotalDue - activeClients.sumOf { it.totalPaid })
+
+    val totalDue = activeClients.filter { it.examDate.year in effectiveDueYears }.sumOf { it.amountDue }
+    val totalPaid = clients.filter { it.examDate.year in effectivePaidYears }.sumOf { it.totalPaid }
+    val totalOutstanding = maxOf(
+        0.0,
+        activeClients.filter { it.examDate.year in effectiveOutstandingYears }.sumOf { it.outstanding() }
+    )
+
+    val dueYearTag = com.mattaatta.model.FinancialYearHelper.formatYearTag(effectiveDueYears, dueByYear.keys)
+    val paidYearTag = com.mattaatta.model.FinancialYearHelper.formatYearTag(effectivePaidYears, paidByYear.keys)
+    val outstandingYearTag = com.mattaatta.model.FinancialYearHelper.formatYearTag(effectiveOutstandingYears, outstandingByYear.keys)
 
     var showActiveClientsDialog by remember { mutableStateOf(false) }
     var showInactiveClientsDialog by remember { mutableStateOf(false) }
@@ -300,17 +341,31 @@ fun ReportsScreen(
 
     selectedYearBreakdownMetric?.let { initialMetric ->
         var currentMetric by remember(initialMetric) { mutableStateOf(initialMetric) }
-        val byYear = clients.groupBy { it.examDate.year }.toSortedMap(compareByDescending { it })
+        val byYear = when (currentMetric) {
+            "PAID" -> paidByYear
+            "OUTSTANDING" -> outstandingByYear
+            else -> dueByYear
+        }
+        val defaultYear = when (currentMetric) {
+            "PAID" -> defaultPaidYear
+            else -> defaultDueYear
+        }
+        val effectiveYears = when (currentMetric) {
+            "PAID" -> effectivePaidYears
+            "OUTSTANDING" -> effectiveOutstandingYears
+            else -> effectiveDueYears
+        }
         val metricTitle = when (currentMetric) {
             "PAID" -> "Total Pago por Ano"
             "OUTSTANDING" -> "Total por Pagar por Ano"
             else -> "Total a Receber por Ano"
         }
         val grandTotal = when (currentMetric) {
-            "PAID" -> totalPaid
-            "OUTSTANDING" -> totalOutstanding
-            else -> totalDue
+            "PAID" -> grandTotalPaid
+            "OUTSTANDING" -> grandTotalOutstanding
+            else -> grandTotalDue
         }
+        val allYearsSelected = byYear.isNotEmpty() && effectiveYears.size == byYear.size
         AlertDialog(
             onDismissRequest = { selectedYearBreakdownMetric = null },
             title = { Text(metricTitle, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
@@ -339,6 +394,11 @@ fun ReportsScreen(
                             label = { Text("Por Pagar", fontSize = 11.sp, maxLines = 1) }
                         )
                     }
+                    Text(
+                        text = "Toque no olho para escolher qual(is) ano(s) mostrar no Resumo Financeiro.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     HorizontalDivider()
                     if (byYear.isEmpty()) {
                         Text("Sem registos financeiros.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -346,42 +406,145 @@ fun ReportsScreen(
                         byYear.forEach { (year, yearClients) ->
                             val yearTotal = when (currentMetric) {
                                 "PAID" -> yearClients.sumOf { it.totalPaid }
-                                "OUTSTANDING" -> yearClients.sumOf { it.outstanding() }
+                                "OUTSTANDING" -> maxOf(0.0, yearClients.sumOf { it.outstanding() })
                                 else -> yearClients.sumOf { it.amountDue }
                             }
+                            val isShown = year in effectiveYears
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        viewModel.toggleSelectedReportYear(currentMetric, year, byYear.keys, defaultYear)
+                                    }
+                                    .padding(vertical = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("$year (${yearClients.size} cliente(s))", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = "$year (${yearClients.size} cliente(s))",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isShown) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 Text(
                                     text = String.format(Locale.getDefault(), "%.2f MT", yearTotal),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = if (isShown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                IconButton(
+                                    onClick = {
+                                        viewModel.toggleSelectedReportYear(currentMetric, year, byYear.keys, defaultYear)
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isShown) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = if (isShown) "Ocultar $year no resumo" else "Mostrar $year no resumo",
+                                        tint = if (isShown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
                     HorizontalDivider()
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = byYear.isNotEmpty()) {
+                                viewModel.toggleSelectAllReportYears(currentMetric, byYear.keys)
+                            }
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Total Geral", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Total Geral", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Text(
                             text = String.format(Locale.getDefault(), "%.2f MT", grandTotal),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = if (allYearsSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        IconButton(
+                            onClick = { viewModel.toggleSelectAllReportYears(currentMetric, byYear.keys) },
+                            enabled = byYear.isNotEmpty(),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (allYearsSelected) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                contentDescription = if (allYearsSelected) "Voltar à época mais próxima" else "Mostrar Total Geral no resumo",
+                                tint = if (allYearsSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { selectedYearBreakdownMetric = null }) {
                     Text("Fechar")
+                }
+            }
+        )
+    }
+
+    if (showConfirmExportPdfDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfirmExportPdfDialog = false },
+            title = { Text("Confirmar Exportação", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Deseja exportar o PDF com ${disciplinesReport.size} disciplina(s)?",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showConfirmExportPdfDialog = false
+                    showPdfOptionsDialog = true
+                }) {
+                    Text("Confirmar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmExportPdfDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (showPdfOptionsDialog) {
+        AlertDialog(
+            onDismissRequest = { showPdfOptionsDialog = false },
+            title = { Text("Opções do PDF", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { includeClientNamesInPdf = !includeClientNamesInPdf },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = includeClientNamesInPdf,
+                        onCheckedChange = { includeClientNamesInPdf = it }
+                    )
+                    Text("Incluir nomes dos clientes no PDF", fontSize = 13.sp)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showPdfOptionsDialog = false
+                    val fileName = "disciplinas_ativas_${LocalDate.now()}.pdf"
+                    pdfExportLauncher.launch(fileName)
+                }) {
+                    Text("Exportar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPdfOptionsDialog = false }) {
+                    Text("Cancelar")
                 }
             }
         )
@@ -543,8 +706,6 @@ fun ReportsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxWidth().weight(1f)
@@ -565,19 +726,19 @@ fun ReportsScreen(
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("Resumo Financeiro", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                                     Text(
-                                        text = "Total a Receber: ${String.format(Locale.getDefault(), "%.2f MT", totalDue)}",
+                                        text = "Total a Receber$dueYearTag: ${String.format(Locale.getDefault(), "%.2f MT", totalDue)}",
                                         color = MaterialTheme.colorScheme.primary,
                                         textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                                         modifier = Modifier.clickable { selectedYearBreakdownMetric = "DUE" }
                                     )
                                     Text(
-                                        text = "Total Pago: ${String.format(Locale.getDefault(), "%.2f MT", totalPaid)}",
+                                        text = "Total Pago$paidYearTag: ${String.format(Locale.getDefault(), "%.2f MT", totalPaid)}",
                                         color = MaterialTheme.colorScheme.primary,
                                         textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                                         modifier = Modifier.clickable { selectedYearBreakdownMetric = "PAID" }
                                     )
                                     Text(
-                                        text = "Total por Pagar (Dívida): ${String.format(Locale.getDefault(), "%.2f MT", totalOutstanding)}",
+                                        text = "Total por Pagar (Dívida)$outstandingYearTag: ${String.format(Locale.getDefault(), "%.2f MT", totalOutstanding)}",
                                         color = MaterialTheme.colorScheme.primary,
                                         textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                                         modifier = Modifier.clickable { selectedYearBreakdownMetric = "OUTSTANDING" }
@@ -639,54 +800,30 @@ fun ReportsScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Card(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                                    Button(
+                                        onClick = { showConfirmExportPdfDialog = true },
+                                        enabled = disciplinesReport.isNotEmpty(),
+                                        modifier = Modifier.height(32.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
                                     ) {
-                                        Text(
-                                            text = "Disciplinas (${disciplinesReport.size})",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp
-                                        )
-                                        Button(
-                                            onClick = {
-                                                val fileName = "disciplinas_ativas_${LocalDate.now()}.pdf"
-                                                pdfExportLauncher.launch(fileName)
-                                            },
-                                            enabled = disciplinesReport.isNotEmpty(),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Text("Exportar PDF", fontSize = 12.sp)
-                                        }
+                                        Text("Exportar PDF de Disciplinas", fontSize = 12.sp, maxLines = 1)
                                     }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { includeClientNamesInPdf = !includeClientNamesInPdf },
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = includeClientNamesInPdf,
-                                            onCheckedChange = { includeClientNamesInPdf = it }
-                                        )
-                                        Text("Incluir nomes dos clientes no PDF", fontSize = 12.sp)
-                                    }
-                                    pdfExportFeedback?.let { feedback ->
-                                        Text(
-                                            text = feedback,
-                                            fontSize = 11.sp,
-                                            color = if (feedback.startsWith("Erro")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                                        )
-                                    }
+                                }
+                                pdfExportFeedback?.let { feedback ->
+                                    Text(
+                                        text = feedback,
+                                        fontSize = 11.sp,
+                                        color = if (feedback.startsWith("Erro")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
 
@@ -735,30 +872,37 @@ fun ReportsScreen(
                                                         }
                                                     )
                                                 }
+                                                val showEntryCount = item.entries.size > 1
                                                 item.entries.forEach { entry ->
                                                     Row(
                                                         modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         Text(
-                                                            text = "📅 ${entry.dateTime} • 🏛️ ${entry.institution} ",
+                                                            text = if (showEntryCount) {
+                                                                "📅 ${entry.dateTime} • 🏛️ ${entry.institution} "
+                                                            } else {
+                                                                "📅 ${entry.dateTime} • 🏛️ ${entry.institution}"
+                                                            },
                                                             fontSize = 12.sp,
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                             modifier = Modifier.weight(1f, fill = false)
                                                         )
-                                                        Text(
-                                                            text = "(${entry.clients.size})",
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.primary,
-                                                            textDecoration = TextDecoration.Underline,
-                                                            modifier = Modifier.clickable {
-                                                                disciplineClientsDialogTitle = "${item.discipline} — ${entry.institution} (${entry.clients.size})"
-                                                                disciplineClientsDialogList = entry.clients.map { c ->
-                                                                    c.name to entry.institution
+                                                        if (showEntryCount) {
+                                                            Text(
+                                                                text = "(${entry.clients.size})",
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                textDecoration = TextDecoration.Underline,
+                                                                modifier = Modifier.clickable {
+                                                                    disciplineClientsDialogTitle = "${item.discipline} — ${entry.institution} (${entry.clients.size})"
+                                                                    disciplineClientsDialogList = entry.clients.map { c ->
+                                                                        c.name to entry.institution
+                                                                    }
                                                                 }
-                                                            }
-                                                        )
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }

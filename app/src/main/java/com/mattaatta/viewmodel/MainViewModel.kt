@@ -1438,6 +1438,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addLog("Ocultação de informação financeira alterada para: $maskFinancialInfo")
     }
 
+    private fun reportYearsPrefKey(metric: String): String = when (metric) {
+        "PAID" -> "report_visible_years_paid"
+        "OUTSTANDING" -> "report_visible_years_outstanding"
+        else -> "report_visible_years_due"
+    }
+
+    private fun loadSavedYears(metric: String): Set<Int> {
+        val raw = prefs.getStringSet(reportYearsPrefKey(metric), emptySet()).orEmpty()
+        return raw.mapNotNull { it.toIntOrNull() }.toSet()
+    }
+
+    var selectedReportYearsDue by mutableStateOf<Set<Int>>(loadSavedYears("DUE"))
+        private set
+
+    var selectedReportYearsPaid by mutableStateOf<Set<Int>>(loadSavedYears("PAID"))
+        private set
+
+    var selectedReportYearsOutstanding by mutableStateOf<Set<Int>>(loadSavedYears("OUTSTANDING"))
+        private set
+
+    fun getSelectedReportYears(metric: String): Set<Int> = when (metric) {
+        "PAID" -> selectedReportYearsPaid
+        "OUTSTANDING" -> selectedReportYearsOutstanding
+        else -> selectedReportYearsDue
+    }
+
+    private fun saveSelectedReportYears(metric: String, years: Set<Int>) {
+        when (metric) {
+            "PAID" -> selectedReportYearsPaid = years
+            "OUTSTANDING" -> selectedReportYearsOutstanding = years
+            else -> selectedReportYearsDue = years
+        }
+        if (years.isEmpty()) {
+            prefs.edit().remove(reportYearsPrefKey(metric)).apply()
+        } else {
+            prefs.edit().putStringSet(reportYearsPrefKey(metric), years.map { it.toString() }.toSet()).apply()
+        }
+    }
+
+    fun toggleSelectedReportYear(
+        metric: String,
+        year: Int,
+        availableYears: Set<Int>,
+        defaultYear: Int?
+    ) {
+        val currentEffective = com.mattaatta.model.FinancialYearHelper.effectiveSelectedYears(
+            savedYears = getSelectedReportYears(metric),
+            availableYears = availableYears,
+            defaultYear = defaultYear
+        )
+        val next = if (year in currentEffective) {
+            currentEffective - year
+        } else {
+            currentEffective + year
+        }
+        saveSelectedReportYears(metric, next)
+    }
+
+    fun toggleSelectAllReportYears(metric: String, availableYears: Set<Int>) {
+        val current = getSelectedReportYears(metric).intersect(availableYears)
+        val allSelected = availableYears.isNotEmpty() && current.size == availableYears.size
+        saveSelectedReportYears(metric, if (allSelected) emptySet() else availableYears)
+    }
+
     var hideFinancialInfoInClientApp by mutableStateOf(
         prefs.getBoolean("hide_financial_in_client_app", false)
     )

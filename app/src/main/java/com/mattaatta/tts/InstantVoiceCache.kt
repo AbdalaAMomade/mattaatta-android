@@ -175,6 +175,25 @@ object InstantVoiceCache {
         return refreshStatus(context) == totalCount
     }
 
+    /**
+     * Verifica se todos os ficheiros necessários para os [pairs] desta mensagem existem no cache,
+     * sem exigir que todos os 107 ficheiros estejam presentes.
+     */
+    fun canPlayPairs(
+        context: Context,
+        pairs: List<List<VoiceToken>>,
+        bAsBebe: Boolean,
+        dAsDedo: Boolean
+    ): Boolean {
+        if (pairs.isEmpty()) return false
+        return pairs.all { group ->
+            group.all { token ->
+                val f = resolveFile(context, token, bAsBebe, dAsDedo)
+                f.exists() && f.length() > 100L
+            }
+        }
+    }
+
     fun prepareCache(context: Context, forceRegenerate: Boolean = false) {
         if (isPreparing) return
         val ctx = context.applicationContext
