@@ -145,12 +145,14 @@ fun SettingsScreen(
 
     val context = LocalContext.current
 
-    Scaffold { padding ->
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
+    ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp)
                 .imePadding(),
             contentPadding = PaddingValues(bottom = 250.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1543,21 +1545,28 @@ fun SettingsScreen(
                             }
                         }
 
-                        HorizontalDivider()
-                        TextButton(
-                            onClick = {
-                                tempNewIdentifier = viewModel.superOperatorEmail
-                                tempNewPass = ""
-                                showSuperEditDialog = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text(
-                                text = "Alterar credenciais do superoperador",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
+                            HorizontalDivider()
+                            TextButton(
+                                onClick = {
+                                    tempNewIdentifier = viewModel.superOperatorEmail
+                                    tempNewPass = ""
+                                    showSuperEditDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Alterar credenciais do superoperador",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(16.dp))
                         }
                     }
                 }

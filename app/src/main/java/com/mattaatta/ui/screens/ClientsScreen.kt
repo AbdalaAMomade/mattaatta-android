@@ -317,7 +317,7 @@ fun ClientsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -362,10 +362,6 @@ fun ClientsScreen(
                             }
                         }
                     }
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                IconButton(onClick = onScanQrClick, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.Share, contentDescription = "Emparelhar QR", modifier = Modifier.size(20.dp))
                 }
             }
             if (viewModel.pendingProfileRequests.isNotEmpty()) {
