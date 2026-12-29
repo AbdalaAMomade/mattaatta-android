@@ -114,10 +114,8 @@ class ClientRepository(private val database: AppDatabase) {
             "amountDue" to client.amountDue,
             "amountPaid" to client.amountPaid,
             "results" to client.results,
-            "playerHasCamera" to client.playerHasCamera,
             "phoneReachable" to client.phoneReachable,
             "earphoneConnected" to client.earphoneConnected,
-            "galleryConsent" to client.galleryConsent,
             "blocked" to client.blocked,
             "payments" to client.payments.map {
                 mapOf(
@@ -203,16 +201,15 @@ class ClientRepository(private val database: AppDatabase) {
                     amountDue = doc.getDouble("amountDue") ?: 0.0,
                     amountPaid = doc.getDouble("amountPaid") ?: 0.0,
                     results = doc.getString("results") ?: "",
-                    playerHasCamera = doc.getBoolean("playerHasCamera") ?: false,
                     phoneReachable = doc.getBoolean("phoneReachable") ?: true,
                     earphoneConnected = doc.getBoolean("earphoneConnected") ?: false,
-                    galleryConsent = doc.getBoolean("galleryConsent") ?: false,
                     courses = (doc.get("courses") as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
                     courseKeys = (doc.get("courseKeys") as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
                     payments = payments,
                     link = link,
                     pendingInvite = invite,
                     blocked = doc.getBoolean("blocked") ?: false,
+                    active = doc.getBoolean("active") ?: true,
                     email = doc.getString("email") ?: ""
                 )
             } catch (e: Exception) {

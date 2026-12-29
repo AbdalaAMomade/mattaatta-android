@@ -15,8 +15,6 @@ import android.speech.tts.TextToSpeech
 import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
@@ -36,6 +34,7 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private var viewModelRef: MainViewModel? = null
+    private var wasPinnedInLockTask = false
     private lateinit var audioManager: AudioManager
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -45,13 +44,6 @@ class MainActivity : AppCompatActivity() {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
             updateHeadsetState()
         }
-    }
-
-    private val pickMultiple = registerForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(20)
-    ) { uris ->
-        val urisList = uris.map { it.toString() }
-        viewModelRef?.updateMediaUris(urisList)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,6 +71,26 @@ class MainActivity : AppCompatActivity() {
                 viewModel.updateHeadsetConnection(isHeadsetConnected())
             }
 
+            androidx.compose.runtime.LaunchedEffect(viewModel.clientKeepScreenOn, viewModel.isOperatorMode) {
+                if (!viewModel.isOperatorMode && viewModel.clientKeepScreenOn) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+
+            androidx.compose.runtime.LaunchedEffect(viewModel.clientPinAppForeground, viewModel.isOperatorMode) {
+                try {
+                    if (!viewModel.isOperatorMode && viewModel.clientPinAppForeground) {
+                        startLockTask()
+                    } else {
+                        stopLockTask()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Unable to toggle lock task mode: ${e.localizedMessage}")
+                }
+            }
+
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 showBiometricPrompt(viewModel)
             }
@@ -86,7 +98,6 @@ class MainActivity : AppCompatActivity() {
             MattaattaApp(
                 viewModel = viewModel,
                 onAuthenticateClick = { showBiometricPrompt(viewModel) },
-                onPickMediaClick = { pickMedia() },
                 onScanQrClick = { scanQr() },
                 onSpeak = { text -> speak(text, 1) },
                 onSpeakRepeated = { text, repetitions -> speak(text, repetitions) }
@@ -103,15 +114,45 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateHeadsetState()
+        syncLockTaskState()
         val vm = viewModelRef
         val hasClientLink = !getSharedPreferences(com.mattaatta.tts.TtsPrefs.PREFS_NAME, Context.MODE_PRIVATE)
             .getString(com.mattaatta.tts.TtsPrefs.KEY_CHANNEL_ID, null).isNullOrBlank()
+        if (vm?.isOperatorMode != true) {
+            com.mattaatta.service.SmsInboxObserver.scanOnce(this)
+            vm?.refreshClientSmsInbox()
+        }
         if (hasClientLink && vm?.isOperatorMode != true) {
             if (!com.mattaatta.service.ClientTtsListenerService.isRunning) {
                 com.mattaatta.service.ClientTtsListenerService.start(this)
             }
             if (isHeadsetConnected()) {
                 com.mattaatta.tts.TtsSpeaker.resumePendingIfReady(this)
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            syncLockTaskState()
+        }
+    }
+
+    private fun isInLockTaskMode(): Boolean {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return false
+        return am.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
+    }
+
+    private fun syncLockTaskState() {
+        val vm = viewModelRef ?: return
+        val pinnedNow = isInLockTaskMode()
+        if (pinnedNow) {
+            wasPinnedInLockTask = true
+        } else if (wasPinnedInLockTask) {
+            wasPinnedInLockTask = false
+            if (vm.clientPinAppForeground || vm.clientKeepScreenOn) {
+                vm.updateClientPinAppForeground(false)
             }
         }
     }
@@ -193,12 +234,6 @@ class MainActivity : AppCompatActivity() {
             Log.e(TAG, "Biometric prompt failed", e)
             vm?.setLockError("Erro ao iniciar a verificação biométrica. Tente novamente.")
         }
-    }
-
-    private fun pickMedia() {
-        pickMultiple.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-        )
     }
 
     private fun scanQr() {

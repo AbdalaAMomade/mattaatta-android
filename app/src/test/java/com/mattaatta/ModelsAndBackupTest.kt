@@ -7,6 +7,8 @@ import com.mattaatta.model.Message
 import com.mattaatta.model.PaymentInstallment
 import com.mattaatta.model.Phone
 import com.mattaatta.model.Route
+import com.mattaatta.model.RouteSelectionState
+import com.mattaatta.model.computeAcademicYearLabel
 import com.mattaatta.model.formatCurrency
 import com.mattaatta.model.maskOperatorLabel
 import org.junit.Assert.assertEquals
@@ -32,10 +34,8 @@ class ModelsAndBackupTest {
             amountDue = 5000.0,
             amountPaid = 0.0,
             results = "Pendente",
-            playerHasCamera = true,
             phoneReachable = true,
             earphoneConnected = false,
-            galleryConsent = true,
             payments = listOf(
                 PaymentInstallment("p1", 2000.0, 1000L),
                 PaymentInstallment("p2", 3000.0, 2000L)
@@ -69,10 +69,8 @@ class ModelsAndBackupTest {
             amountDue = 4000.0,
             amountPaid = 1500.0,
             results = "Pendente",
-            playerHasCamera = false,
             phoneReachable = true,
-            earphoneConnected = false,
-            galleryConsent = false
+            earphoneConnected = false
         )
         val originalMsg = Message(
             id = "m-1",
@@ -106,6 +104,24 @@ class ModelsAndBackupTest {
         assertEquals("25-12-2026 10:00", decoded.schedules["ISCTE::Gestão"])
         assertEquals(listOf("ISCTE"), decoded.institutions)
         assertEquals(listOf("Economia"), decoded.institutionCourses["ISCTE"])
+    }
+
+    @Test
+    fun computeAcademicYearLabelAdvancesAfterFullYearFromExamDate() {
+        val today = LocalDate.of(2026, 12, 29)
+        assertEquals("1º Ano", computeAcademicYearLabel(null, today))
+        assertEquals("1º Ano", computeAcademicYearLabel(LocalDate.of(2027, 6, 1), today))
+        assertEquals("1º Ano", computeAcademicYearLabel(LocalDate.of(2026, 12, 29), today))
+        assertEquals("1º Ano", computeAcademicYearLabel(LocalDate.of(2025, 12, 30), today))
+        assertEquals("2º Ano", computeAcademicYearLabel(LocalDate.of(2025, 12, 29), today))
+        assertEquals("3º Ano", computeAcademicYearLabel(LocalDate.of(2024, 10, 1), today))
+    }
+
+    @Test
+    fun routeSelectionStateCyclesCorrectly() {
+        assertEquals(RouteSelectionState.PLAIN, RouteSelectionState.NONE.next())
+        assertEquals(RouteSelectionState.ENCRYPTED, RouteSelectionState.PLAIN.next())
+        assertEquals(RouteSelectionState.NONE, RouteSelectionState.ENCRYPTED.next())
     }
 
     @Test
@@ -148,10 +164,8 @@ class ModelsAndBackupTest {
             amountDue = 5000.0,
             amountPaid = 0.0,
             results = "Pendente",
-            playerHasCamera = false,
             phoneReachable = true,
-            earphoneConnected = false,
-            galleryConsent = false
+            earphoneConnected = false
         )
 
         assertEquals(listOf("Informática"), client.coursesForInstitution("UEM", instCourses))
@@ -373,10 +387,8 @@ class ModelsAndBackupTest {
             amountDue = 5000.0,
             amountPaid = 0.0,
             results = "Pendente",
-            playerHasCamera = false,
             phoneReachable = true,
             earphoneConnected = false,
-            galleryConsent = false,
             payments = listOf(
                 PaymentInstallment("p1", 3000.0, 1000L),
                 PaymentInstallment("r1", -1200.0, 2000L)
@@ -406,10 +418,8 @@ class ModelsAndBackupTest {
             amountDue = 1000.0,
             amountPaid = 0.0,
             results = "",
-            playerHasCamera = false,
             phoneReachable = true,
-            earphoneConnected = false,
-            galleryConsent = false
+            earphoneConnected = false
         )
 
         val clients = listOf(
@@ -425,5 +435,70 @@ class ModelsAndBackupTest {
         assertEquals(setOf(2025, 2027), com.mattaatta.model.FinancialYearHelper.effectiveSelectedYears(setOf(2025, 2027), available, 2026))
         assertEquals(" (2025, 2027)", com.mattaatta.model.FinancialYearHelper.formatYearTag(setOf(2027, 2025), available))
         assertEquals(" (Total Geral)", com.mattaatta.model.FinancialYearHelper.formatYearTag(available, available))
+    }
+
+    @Test
+    fun messageSearchHelperMatchesAccentsAndAllFields() {
+        val client = Client(
+            id = 1,
+            name = "João Conceição",
+            phones = listOf(Phone("+258841234567", encrypted = false)),
+            institutions = listOf("Universidade Eduardo Mondlane"),
+            disciplines = listOf("Matemática I"),
+            year = "1º Ano",
+            examDate = LocalDate.of(2026, 12, 30),
+            amountDue = 5000.0,
+            amountPaid = 0.0,
+            results = "",
+            phoneReachable = true,
+            earphoneConnected = false
+        )
+        val msg = Message(
+            id = "m1",
+            clientId = 1,
+            text = "1B 2D 3A",
+            sentByOperator = true,
+            timestamp = 1700000000000L,
+            route = Route.TWILIO,
+            delivered = true
+        )
+        val date = "29-12-2026 11:30"
+
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesMessage("joao", msg, client, date))
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesMessage("matematica", msg, client, date))
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesMessage("mondlane", msg, client, date))
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesMessage("gateway", msg, client, date))
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesMessage("29-12-2026", msg, client, date))
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesMessage("1b 2d", msg, client, date))
+        assertFalse(com.mattaatta.model.MessageSearchHelper.matchesMessage("quimica", msg, client, date))
+
+        val draft = com.mattaatta.model.MessageDraft(
+            id = "d1",
+            institutions = mapOf("ISCTE" to true),
+            disciplines = mapOf("Física" to true),
+            clientSelection = emptyMap(),
+            messageText = "Atenção ao horário",
+            messageTextSecond = "",
+            dateTime = "30-12-2026 08:00",
+            timestamp = 1L
+        )
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesDraft("fisica", draft))
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesDraft("horario", draft))
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesDraft("iscte", draft))
+        assertFalse(com.mattaatta.model.MessageSearchHelper.matchesDraft("biologia", draft))
+
+        val sched = com.mattaatta.model.ScheduledMessage(
+            id = "s1",
+            clientIds = listOf(1),
+            text = "Revisão final",
+            scheduledTimestamp = 1L,
+            institutions = listOf("UEM"),
+            discipline = "Álgebra",
+            routes = listOf(Route.SIM)
+        )
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesScheduled("algebra", sched, mapOf(1 to client), "31-12-2026 09:00"))
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesScheduled("conceicao", sched, mapOf(1 to client), "31-12-2026 09:00"))
+        assertTrue(com.mattaatta.model.MessageSearchHelper.matchesScheduled("sim", sched, mapOf(1 to client), "31-12-2026 09:00"))
+        assertFalse(com.mattaatta.model.MessageSearchHelper.matchesScheduled("historia", sched, mapOf(1 to client), "31-12-2026 09:00"))
     }
 }

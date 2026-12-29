@@ -29,11 +29,12 @@ class SmsTtsReceiver : BroadcastReceiver() {
         if (intent?.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
 
         val pendingResult = try { goAsync() } catch (_: Exception) { null }
+        var deferFinish = false
         val appCtx = context.applicationContext
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Mattaatta::SmsTtsReceiverLock")?.apply {
             setReferenceCounted(false)
-            try { acquire(15_000L) } catch (_: Exception) {}
+            try { acquire(20_000L) } catch (_: Exception) {}
         }
 
         try {
@@ -150,25 +151,49 @@ class SmsTtsReceiver : BroadcastReceiver() {
                     "SMS [MTT] enfileirado (de $sender)"
                 }
                 Log.i(TAG, "$lastSmsDiagnostic (priority=$priority, id=$dedupId)")
-                TtsSpeaker.speak(
+
+                // Encaminha primeiro para o ForegroundService; se o Android bloquear arranque em background,
+                // usa fallback direto segurando WakeLock + goAsync() por até 8s para garantir início imediato.
+                val handedOff = ClientTtsListenerService.startForSpeech(
                     context = appCtx,
                     text = readableText,
-                    repetitions = TtsPrefs.getPhraseRepetitions(appCtx),
                     messageId = dedupId,
-                    requireHeadset = true,
-                    autoDeleteAtMs = 0L,
-                    initialCompleted = 0,
-                    trackPending = true,
-                    priority = priority
+                    repetitions = TtsPrefs.getPhraseRepetitions(appCtx),
+                    priorityRank = priority.rank,
+                    autoDeleteAtMs = 0L
                 )
+                if (!handedOff) {
+                    deferFinish = true
+                    TtsSpeaker.speak(
+                        context = appCtx,
+                        text = readableText,
+                        repetitions = TtsPrefs.getPhraseRepetitions(appCtx),
+                        messageId = dedupId,
+                        requireHeadset = true,
+                        autoDeleteAtMs = 0L,
+                        initialCompleted = 0,
+                        trackPending = true,
+                        priority = priority
+                    )
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        try {
+                            if (wakeLock?.isHeld == true) wakeLock.release()
+                        } catch (_: Exception) {}
+                        try {
+                            pendingResult?.finish()
+                        } catch (_: Exception) {}
+                    }, 15_000L)
+                }
             }
         } finally {
-            try {
-                if (wakeLock?.isHeld == true) wakeLock.release()
-            } catch (_: Exception) {}
-            try {
-                pendingResult?.finish()
-            } catch (_: Exception) {}
+            if (!deferFinish) {
+                try {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                } catch (_: Exception) {}
+                try {
+                    pendingResult?.finish()
+                } catch (_: Exception) {}
+            }
         }
     }
 

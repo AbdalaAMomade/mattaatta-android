@@ -58,6 +58,12 @@ fun maskOperatorLabel(label: String): String {
     return trimmed.split(Regex("\\s+")).joinToString(" ") { word -> maskPart(word) }
 }
 
+fun computeAcademicYearLabel(examDate: LocalDate?, today: LocalDate = LocalDate.now()): String {
+    if (examDate == null) return "1º Ano"
+    val yearsElapsed = ChronoUnit.YEARS.between(examDate, today).coerceAtLeast(0L)
+    return "${yearsElapsed + 1}º Ano"
+}
+
 fun formatClientExamDateText(effectiveDate: LocalDate?): String {
     val now = LocalDate.now()
     if (effectiveDate == null || effectiveDate.isBefore(now)) {
@@ -127,10 +133,8 @@ data class Client(
     val amountDue: Double,
     val amountPaid: Double,
     val results: String,
-    val playerHasCamera: Boolean,
     val phoneReachable: Boolean,
     val earphoneConnected: Boolean,
-    val galleryConsent: Boolean,
     val courses: List<String> = emptyList(),
     val courseKeys: List<String> = emptyList(),
     val payments: List<PaymentInstallment> = emptyList(),
@@ -198,6 +202,18 @@ enum class Route {
     TWILIO, VONAGE, MESSAGE_BIRD, APP_DIRETO, DIRECT_ENCRYPTED, SIM
 }
 
+enum class RouteSelectionState {
+    NONE,
+    PLAIN,
+    ENCRYPTED;
+
+    fun next(): RouteSelectionState = when (this) {
+        NONE -> PLAIN
+        PLAIN -> ENCRYPTED
+        ENCRYPTED -> NONE
+    }
+}
+
 data class Message(
     val id: String,
     val clientId: Int,
@@ -206,8 +222,76 @@ data class Message(
     val timestamp: Long,
     val route: Route,
     val delivered: Boolean,
-    val retryOfMessageId: String? = null
+    val retryOfMessageId: String? = null,
+    val batchId: String? = null,
+    val disciplines: List<String> = emptyList(),
+    val institutions: List<String> = emptyList()
 )
+
+data class SentMessageBatch(
+    val id: String,
+    val messages: List<Message>,
+    val timestamp: Long,
+    val institutions: List<String>,
+    val disciplines: List<String>,
+    val routes: List<Route>,
+    val deliveredCount: Int,
+    val totalCount: Int,
+    val deliveryPercent: Int
+)
+
+object SentMessageBatchHelper {
+    fun groupMessages(
+        messages: List<Message>,
+        clientsById: Map<Int, Client>
+    ): List<SentMessageBatch> {
+        if (messages.isEmpty()) return emptyList()
+        val grouped = messages.groupBy { msg ->
+            val instKey = msg.institutions
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sorted()
+                .joinToString("|")
+            val discKey = msg.disciplines
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sorted()
+                .joinToString("|")
+            val minuteBucket = msg.timestamp / 60_000L
+            val baseKey = msg.batchId?.takeIf { it.isNotBlank() } ?: "single_${msg.id}"
+            "$baseKey::$instKey::$discKey::$minuteBucket"
+        }
+        return grouped.map { (groupKey, items) ->
+            val sortedItems = items.sortedByDescending { it.timestamp }
+            val insts = sortedItems.flatMap { msg ->
+                msg.institutions
+            }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
+            val discs = sortedItems.flatMap { msg ->
+                msg.disciplines
+            }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
+            val routes = sortedItems.map { it.route }.distinct()
+            val total = sortedItems.size
+            val delivered = sortedItems.count { it.delivered }
+            val percent = if (total == 0) 0 else ((delivered * 100.0) / total).toInt()
+
+            SentMessageBatch(
+                id = groupKey,
+                messages = sortedItems,
+                timestamp = sortedItems.maxOf { it.timestamp },
+                institutions = insts,
+                disciplines = discs,
+                routes = routes,
+                deliveredCount = delivered,
+                totalCount = total,
+                deliveryPercent = percent
+            )
+        }.sortedByDescending { it.timestamp }
+    }
+}
 
 data class ScheduledMessage(
     val id: String,
@@ -260,11 +344,45 @@ data class OperatorUser(
     val uid: String = "",
     val name: String = "",
     val email: String = "",
+    val phone: String = "",
     val isSuperOperator: Boolean = false,
     val authorized: Boolean = false,
     val active: Boolean = true,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+object OperatorPhoneValidator {
+    private val mozLocalRegex = Regex("^8[2-7]\\d{7}$")
+
+    fun normalizeMozambique(raw: String): String? {
+        val cleaned = raw.trim()
+            .replace(" ", "")
+            .replace("-", "")
+            .replace("(", "")
+            .replace(")", "")
+        if (cleaned.isEmpty()) return null
+        val local = when {
+            cleaned.startsWith("+258") -> cleaned.removePrefix("+258")
+            cleaned.startsWith("00258") -> cleaned.removePrefix("00258")
+            cleaned.startsWith("258") && cleaned.length == 12 -> cleaned.removePrefix("258")
+            else -> cleaned
+        }
+        return if (mozLocalRegex.matches(local)) "+258$local" else null
+    }
+
+    fun isValidMozambique(raw: String): Boolean = normalizeMozambique(raw) != null
+}
+
+object OperatorEmailValidator {
+    private val emailRegex = Regex("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$")
+
+    fun normalize(raw: String): String? {
+        val cleaned = raw.trim()
+        return if (cleaned.isNotEmpty() && emailRegex.matches(cleaned)) cleaned else null
+    }
+
+    fun isValid(raw: String): Boolean = normalize(raw) != null
+}
 
 data class ResendMessageRequest(
     val originalMessageId: String,
@@ -308,6 +426,71 @@ object FinancialYearHelper {
         } else {
             " (${selectedYears.sorted().joinToString(", ")})"
         }
+    }
+}
+
+object MessageSearchHelper {
+    private val combiningMarksRegex = Regex("\\p{InCombiningDiacriticalMarks}+")
+
+    fun normalize(input: String): String {
+        if (input.isEmpty()) return ""
+        val decomposed = java.text.Normalizer.normalize(input, java.text.Normalizer.Form.NFD)
+        return combiningMarksRegex.replace(decomposed, "").lowercase(Locale.getDefault())
+    }
+
+    private fun routeLabel(route: Route): String = when (route) {
+        Route.SIM -> "SIM"
+        Route.APP_DIRETO -> "App"
+        Route.DIRECT_ENCRYPTED -> "App Encriptada"
+        Route.TWILIO -> "Gateway Twilio"
+        else -> route.name
+    }
+
+    fun matchesMessage(
+        query: String,
+        msg: Message,
+        client: Client?,
+        formattedDate: String
+    ): Boolean {
+        val q = normalize(query.trim())
+        if (q.isEmpty()) return true
+        if (normalize(msg.text).contains(q)) return true
+        if (client != null && normalize(client.name).contains(q)) return true
+        if (msg.disciplines.any { normalize(it).contains(q) }) return true
+        if (client != null && client.disciplines.any { normalize(it).contains(q) }) return true
+        if (msg.institutions.any { normalize(it).contains(q) }) return true
+        if (client != null && client.institutions.any { normalize(it).contains(q) }) return true
+        if (normalize(formattedDate).contains(q)) return true
+        if (normalize(routeLabel(msg.route)).contains(q) || normalize(msg.route.name).contains(q)) return true
+        return false
+    }
+
+    fun matchesDraft(query: String, draft: MessageDraft): Boolean {
+        val q = normalize(query.trim())
+        if (q.isEmpty()) return true
+        if (normalize(draft.messageText).contains(q)) return true
+        if (normalize(draft.messageTextSecond).contains(q)) return true
+        if (draft.institutions.filterValues { it }.keys.any { normalize(it).contains(q) }) return true
+        if (draft.disciplines.filterValues { it }.keys.any { normalize(it).contains(q) }) return true
+        if (normalize(draft.dateTime).contains(q)) return true
+        return false
+    }
+
+    fun matchesScheduled(
+        query: String,
+        sched: ScheduledMessage,
+        clientsById: Map<Int, Client>,
+        formattedDate: String
+    ): Boolean {
+        val q = normalize(query.trim())
+        if (q.isEmpty()) return true
+        if (normalize(sched.text).contains(q)) return true
+        if (normalize(sched.discipline).contains(q)) return true
+        if (sched.institutions.any { normalize(it).contains(q) }) return true
+        if (normalize(formattedDate).contains(q)) return true
+        if (sched.routes.any { normalize(routeLabel(it)).contains(q) || normalize(it.name).contains(q) }) return true
+        if (sched.clientIds.any { cid -> clientsById[cid]?.name?.let { normalize(it).contains(q) } == true }) return true
+        return false
     }
 }
 

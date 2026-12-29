@@ -5,7 +5,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -28,7 +27,6 @@ import com.mattaatta.viewmodel.Screen
 fun MattaattaApp(
     viewModel: MainViewModel,
     onAuthenticateClick: () -> Unit,
-    onPickMediaClick: () -> Unit,
     onScanQrClick: () -> Unit,
     onSpeak: (String) -> Unit,
     onSpeakRepeated: (String, Int) -> Unit = { text, _ -> onSpeak(text) }
@@ -88,7 +86,7 @@ fun MattaattaApp(
         }
     }
 
-    MattaattaTheme {
+    MattaattaTheme(darkTheme = viewModel.darkThemeEnabled) {
         if (viewModel.isLocked) {
             LockScreen(
                 onAuthenticateClick = onAuthenticateClick,
@@ -106,7 +104,6 @@ fun MattaattaApp(
                             listOf(
                                 Triple(Screen.CLIENTS, Icons.Default.Person, "Clientes"),
                                 Triple(Screen.MESSAGES, Icons.Default.Email, "Mensagens"),
-                                Triple(Screen.GALLERY, Icons.Default.PhotoLibrary, "Galeria"),
                                 Triple(Screen.REPORTS, Icons.AutoMirrored.Filled.List, "Relatórios"),
                                 Triple(Screen.SETTINGS, Icons.Default.Settings, "Definições")
                             )
@@ -165,11 +162,14 @@ fun MattaattaApp(
                     }
                 }
             ) { padding ->
-                Box(modifier = Modifier.padding(padding)) {
+                Box(
+                    modifier = Modifier
+                        .padding(padding)
+                        .consumeWindowInsets(padding)
+                ) {
                     when (viewModel.currentScreen) {
                         Screen.CLIENTS -> ClientsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick, onSpeak = onSpeak)
                         Screen.MESSAGES -> MessagesScreen(viewModel = viewModel, onSpeak = onSpeak, onSpeakRepeated = onSpeakRepeated)
-                        Screen.GALLERY -> GalleryScreen(viewModel = viewModel, onPickMediaClick = onPickMediaClick)
                         Screen.REPORTS -> ReportsScreen(viewModel = viewModel)
                         Screen.SETTINGS -> SettingsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick, onSpeakRepeated = onSpeakRepeated)
                         Screen.CLIENT_DETAIL -> ClientDetailScreen(viewModel = viewModel, onSpeak = onSpeak)

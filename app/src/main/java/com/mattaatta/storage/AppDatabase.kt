@@ -27,10 +27,8 @@ data class ClientEntity(
     val amountDue: Double,
     val amountPaid: Double,
     val results: String,
-    val playerHasCamera: Boolean,
     val phoneReachable: Boolean,
     val earphoneConnected: Boolean,
-    val galleryConsent: Boolean,
     val linkJson: String?,
     val pendingInviteJson: String?,
     val paymentsJson: String?,
@@ -65,10 +63,8 @@ data class ClientEntity(
             amountDue = amountDue,
             amountPaid = amountPaid,
             results = results,
-            playerHasCamera = playerHasCamera,
             phoneReachable = phoneReachable,
             earphoneConnected = earphoneConnected,
-            galleryConsent = galleryConsent,
             payments = paymentsList,
             link = linkObj,
             pendingInvite = inviteObj,
@@ -93,10 +89,8 @@ data class ClientEntity(
                 amountDue = client.amountDue,
                 amountPaid = client.amountPaid,
                 results = client.results,
-                playerHasCamera = client.playerHasCamera,
                 phoneReachable = client.phoneReachable,
                 earphoneConnected = client.earphoneConnected,
-                galleryConsent = client.galleryConsent,
                 linkJson = client.link?.let { gson.toJson(it) },
                 pendingInviteJson = client.pendingInvite?.let { gson.toJson(it) },
                 paymentsJson = gson.toJson(client.payments),
@@ -116,10 +110,17 @@ data class MessageEntity(
     val timestamp: Long,
     val route: String,
     val delivered: Boolean,
-    val retryOfMessageId: String? = null
+    val retryOfMessageId: String? = null,
+    val batchId: String? = null,
+    val disciplinesJson: String = "[]",
+    val institutionsJson: String = "[]"
 ) {
     fun toDomain(): Message {
+        val gson = Gson()
+        val listType = object : TypeToken<List<String>>() {}.type
         val r = try { Route.valueOf(route) } catch (e: Exception) { Route.APP_DIRETO }
+        val discs: List<String> = try { gson.fromJson(disciplinesJson, listType) ?: emptyList() } catch (_: Exception) { emptyList() }
+        val insts: List<String> = try { gson.fromJson(institutionsJson, listType) ?: emptyList() } catch (_: Exception) { emptyList() }
         return Message(
             id = id,
             clientId = clientId,
@@ -128,12 +129,16 @@ data class MessageEntity(
             timestamp = timestamp,
             route = r,
             delivered = delivered,
-            retryOfMessageId = retryOfMessageId
+            retryOfMessageId = retryOfMessageId,
+            batchId = batchId,
+            disciplines = discs,
+            institutions = insts
         )
     }
 
     companion object {
         fun fromDomain(msg: Message): MessageEntity {
+            val gson = Gson()
             return MessageEntity(
                 id = msg.id,
                 clientId = msg.clientId,
@@ -142,7 +147,10 @@ data class MessageEntity(
                 timestamp = msg.timestamp,
                 route = msg.route.name,
                 delivered = msg.delivered,
-                retryOfMessageId = msg.retryOfMessageId
+                retryOfMessageId = msg.retryOfMessageId,
+                batchId = msg.batchId,
+                disciplinesJson = gson.toJson(msg.disciplines),
+                institutionsJson = gson.toJson(msg.institutions)
             )
         }
     }
@@ -181,7 +189,7 @@ interface MessageDao {
     suspend fun deleteMessages(msgIds: List<String>)
 }
 
-@Database(entities = [ClientEntity::class, MessageEntity::class], version = 9, exportSchema = false)
+@Database(entities = [ClientEntity::class, MessageEntity::class], version = 11, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun clientDao(): ClientDao
     abstract fun messageDao(): MessageDao
@@ -214,6 +222,62 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN batchId TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE messages ADD COLUMN disciplinesJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE messages ADD COLUMN institutionsJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
+        private val MIGRATION_10_11 = object : androidx.room.migration.Migration(10, 11) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS clients_new (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        phonesJson TEXT NOT NULL,
+                        institutionsJson TEXT NOT NULL,
+                        coursesJson TEXT NOT NULL,
+                        courseKeysJson TEXT NOT NULL DEFAULT '[]',
+                        disciplinesJson TEXT NOT NULL,
+                        year TEXT NOT NULL,
+                        examDateStr TEXT NOT NULL,
+                        amountDue REAL NOT NULL,
+                        amountPaid REAL NOT NULL,
+                        results TEXT NOT NULL,
+                        phoneReachable INTEGER NOT NULL,
+                        earphoneConnected INTEGER NOT NULL,
+                        linkJson TEXT,
+                        pendingInviteJson TEXT,
+                        paymentsJson TEXT,
+                        active INTEGER NOT NULL DEFAULT 1,
+                        email TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO clients_new (
+                        id, name, phonesJson, institutionsJson, coursesJson, courseKeysJson,
+                        disciplinesJson, year, examDateStr, amountDue, amountPaid, results,
+                        phoneReachable, earphoneConnected, linkJson, pendingInviteJson,
+                        paymentsJson, active, email
+                    )
+                    SELECT
+                        id, name, phonesJson, institutionsJson, coursesJson, courseKeysJson,
+                        disciplinesJson, year, examDateStr, amountDue, amountPaid, results,
+                        phoneReachable, earphoneConnected, linkJson, pendingInviteJson,
+                        paymentsJson, active, email
+                    FROM clients
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE clients")
+                db.execSQL("ALTER TABLE clients_new RENAME TO clients")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -221,7 +285,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "mattaatta_database"
                 )
-                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                     .build()
                 INSTANCE = instance
                 instance

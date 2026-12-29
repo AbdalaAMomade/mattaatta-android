@@ -1,10 +1,17 @@
 package com.mattaatta.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 object MattaattaColors {
     val Success = Color(0xFF2DD4BF)
@@ -63,6 +70,22 @@ private val LightColorScheme = lightColorScheme(
     onErrorContainer = Color(0xFF7F1D1D)
 )
 
+private val MattaattaShapes = Shapes(
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp)
+)
+
+private val MattaattaTypography = Typography(
+    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold),
+    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+    titleSmall = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+    bodyMedium = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal),
+    bodySmall = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal),
+    labelMedium = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium)
+)
+
 @Composable
 fun MattaattaTheme(
     darkTheme: Boolean = true,
@@ -72,6 +95,8 @@ fun MattaattaTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
+        typography = MattaattaTypography,
+        shapes = MattaattaShapes,
         content = content
     )
 }

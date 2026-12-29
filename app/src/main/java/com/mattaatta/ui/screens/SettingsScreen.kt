@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,6 +38,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.mattaatta.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -51,7 +54,9 @@ fun SettingsScreen(
     var url by remember { mutableStateOf(viewModel.firebaseUrl) }
     var apiKey by remember { mutableStateOf(viewModel.firebaseApiKey) }
     var projectId by remember { mutableStateOf(viewModel.firebaseProjectId) }
+    var nameInput by remember { mutableStateOf("") }
     var emailInput by remember { mutableStateOf("") }
+    var phoneInput by remember { mutableStateOf("") }
     var passInput by remember { mutableStateOf("") }
     var loginError by remember { mutableStateOf(false) }
     var authMessage by remember { mutableStateOf<String?>(null) }
@@ -65,7 +70,7 @@ fun SettingsScreen(
     var resultOutcomeMessage by remember { mutableStateOf<String?>(null) }
 
     // Collapsible states
-    var isSuperOperatorPanelExpanded by remember { mutableStateOf(false) }
+    var showSuperOperatorPanelDialog by remember { mutableStateOf(false) }
     var isFirebaseExpanded by remember { mutableStateOf(false) }
     var isFirebaseEditable by remember { mutableStateOf(false) }
     var isSimConfigExpanded by remember { mutableStateOf(false) }
@@ -73,6 +78,22 @@ fun SettingsScreen(
     var isQrPairingExpanded by remember { mutableStateOf(false) }
     var isClientTtsExpanded by remember { mutableStateOf(false) }
     var isRegisterOperatorExpanded by remember { mutableStateOf(false) }
+    var isClientPairingExpanded by remember { mutableStateOf(false) }
+    var isOperatorLoginExpanded by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            showSuperOperatorPanelDialog = false
+            isFirebaseExpanded = false
+            isSimConfigExpanded = false
+            isGeneralSettingsExpanded = false
+            isQrPairingExpanded = false
+            isClientTtsExpanded = false
+            isRegisterOperatorExpanded = false
+            isClientPairingExpanded = false
+            isOperatorLoginExpanded = false
+        }
+    }
 
     // Dialog states
     var showInstitutionsDialog by remember { mutableStateOf(false) }
@@ -87,6 +108,13 @@ fun SettingsScreen(
     var logoutPasswordInput by remember { mutableStateOf("") }
     var logoutPasswordError by remember { mutableStateOf<String?>(null) }
     var logoutVerifying by remember { mutableStateOf(false) }
+    var longClickedOperatorUid by remember { mutableStateOf<String?>(null) }
+    var operatorForClientsDialog by remember { mutableStateOf<com.mattaatta.model.OperatorUser?>(null) }
+    var showDeactivateAllPasswordDialog by remember { mutableStateOf(false) }
+    var deactivateAllPasswordInput by remember { mutableStateOf("") }
+    var deactivateAllPasswordError by remember { mutableStateOf<String?>(null) }
+    var deactivateAllVerifying by remember { mutableStateOf(false) }
+    var showOperatorRegSuccessDialog by remember { mutableStateOf<String?>(null) }
 
     var newInstInput by remember { mutableStateOf("") }
 
@@ -139,9 +167,15 @@ fun SettingsScreen(
                         }
                     )
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             val roleText = when {
@@ -149,46 +183,45 @@ fun SettingsScreen(
                                 viewModel.isOperatorMode -> "👔 Papel: Operador (Gestor)"
                                 else -> "👤 Papel: Cliente"
                             }
-                            Text(text = roleText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = roleText,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                             val currentEmail = viewModel.currentOperatorEmail
                             if (currentEmail != null && viewModel.isOperatorMode) {
                                 Text(
                                     text = currentEmail,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
                         }
 
                         if (viewModel.isOperatorMode) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        confirmDialogTitle = "Alternar Modo da Aplicação"
-                                        confirmDialogMessage = "Deseja realmente alternar para o Modo Cliente?"
-                                        confirmDialogAction = { viewModel.switchToClientMode() }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Visualizar como Cliente", maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val roleLabel = if (viewModel.isSuperOperator) "Super-Operador" else "Operador"
-                                        confirmDialogTitle = "Terminar Sessão"
-                                        confirmDialogMessage = "Deseja realmente terminar a sessão de $roleLabel? Será solicitada a palavra-passe no passo seguinte."
-                                        confirmDialogAction = {
-                                            logoutPasswordInput = ""
-                                            logoutPasswordError = null
-                                            logoutVerifying = false
-                                            showLogoutPasswordDialog = true
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Terminar Sessão", maxLines = 1)
-                                }
+                            IconButton(
+                                onClick = {
+                                    val roleLabel = if (viewModel.isSuperOperator) "Super-Operador" else "Operador"
+                                    confirmDialogTitle = "Terminar Sessão"
+                                    confirmDialogMessage = "Deseja realmente terminar a sessão de $roleLabel? Será solicitada a palavra-passe no passo seguinte."
+                                    confirmDialogAction = {
+                                        logoutPasswordInput = ""
+                                        logoutPasswordError = null
+                                        logoutVerifying = false
+                                        showLogoutPasswordDialog = true
+                                    }
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PowerSettingsNew,
+                                    contentDescription = "Terminar Sessão",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
                     }
@@ -252,193 +285,36 @@ fun SettingsScreen(
                 // 👑 Card 2 (Apenas Super-Operador): Painel de Controlo do Super-Operador
                 if (viewModel.isSuperOperator) {
                     item {
-                        LaunchedEffect(Unit) {
-                            viewModel.fetchOperatorsList()
-                        }
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { isSuperOperatorPanelExpanded = !isSuperOperatorPanelExpanded },
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("👑 Painel de Controlo do Super-Operador", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
-                                    Icon(
-                                        imageVector = if (isSuperOperatorPanelExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Expandir/Colapsar"
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSuperOperatorPanelDialog = true }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "👑 Painel de Controlo do Super-Operador",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        "Toque para abrir a gestão de operadores, autorizações e bloqueio remoto",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-
-                                if (isSuperOperatorPanelExpanded) {
-                                    // Remote Kill Switch
-                                    Button(
-                                        onClick = {
-                                            confirmDialogTitle = if (viewModel.remoteSystemLocked) "Desbloquear Sistema" else "Bloquear Sistema Globalmente"
-                                            confirmDialogMessage = if (viewModel.remoteSystemLocked) "Deseja reativar o acesso de todas as aplicações?" else "Deseja bloquear remotamente todas as aplicações no sistema?"
-                                            confirmDialogAction = { viewModel.setRemoteSystemLock(!viewModel.remoteSystemLocked) }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (viewModel.remoteSystemLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                                        )
-                                    ) {
-                                        Text(
-                                            text = if (viewModel.remoteSystemLocked) "🔓 Desbloquear Sistema Globalmente" else "🔒 Bloquear Remotamente Todas as Apps",
-                                            maxLines = 1
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    var newOpIdentifierInput by remember { mutableStateOf("") }
-                                    var newOpPassInput by remember { mutableStateOf("") }
-                                    var regOpMessage by remember { mutableStateOf<String?>(null) }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { isRegisterOperatorExpanded = !isRegisterOperatorExpanded },
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Cadastrar Novo Operador", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Icon(
-                                            imageVector = if (isRegisterOperatorExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                            contentDescription = "Expandir/Colapsar"
-                                        )
-                                    }
-
-                                    if (isRegisterOperatorExpanded) {
-                                        OutlinedTextField(
-                                            value = newOpIdentifierInput,
-                                            onValueChange = { newOpIdentifierInput = it },
-                                            label = { Text("Nome ou E-mail do Novo Operador") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        OutlinedTextField(
-                                            value = newOpPassInput,
-                                            onValueChange = { newOpPassInput = it },
-                                            label = { Text("Palavra-passe do Operador") },
-                                            singleLine = true,
-                                            visualTransformation = PasswordVisualTransformation(),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        val msgOp = regOpMessage
-                                        if (msgOp != null) {
-                                            Text(msgOp, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
-                                        }
-                                        Button(
-                                            onClick = {
-                                                if (newOpIdentifierInput.isNotBlank() && newOpPassInput.isNotBlank()) {
-                                                    viewModel.registerOperatorBySuper(newOpIdentifierInput, newOpPassInput) { success, msg ->
-                                                        regOpMessage = msg ?: if (success) "Operador cadastrado com sucesso!" else "Erro ao cadastrar operador"
-                                                        if (success) {
-                                                            newOpIdentifierInput = ""
-                                                            newOpPassInput = ""
-                                                        }
-                                                    }
-                                                } else {
-                                                    regOpMessage = "Preencha o nome/e-mail e a palavra-passe."
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text("Cadastrar & Autorizar Operador", maxLines = 1)
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text("Gestão de Operadores e Autorizações", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    if (viewModel.operatorsList.isEmpty()) {
-                                        Text("Nenhum operador registado no sistema.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    } else {
-                                        viewModel.operatorsList.forEach { op: com.mattaatta.model.OperatorUser ->
-                                            Card(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                                            ) {
-                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        val displayName = if (op.name.isNotBlank()) "${op.name} (${if (op.email.isNotBlank()) op.email else op.uid})" else if (op.email.isNotBlank()) op.email else op.uid
-                                                        Text(displayName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                                        val statusText = when {
-                                                            op.isSuperOperator -> "👑 Super"
-                                                            !op.active -> "⛔ Desativado"
-                                                            !op.authorized -> "⏳ Pendente"
-                                                            else -> "✅ Ativo"
-                                                        }
-                                                        Text(statusText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                                    }
-
-                                                    if (!op.isSuperOperator) {
-                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                            if (!op.authorized || !op.active) {
-                                                                Button(
-                                                                    onClick = {
-                                                                        confirmDialogTitle = "Autorizar Operador"
-                                                                        confirmDialogMessage = "Deseja mesmo autorizar o operador ${op.email}?"
-                                                                        confirmDialogAction = { viewModel.authorizeOperator(op.uid) }
-                                                                    },
-                                                                    modifier = Modifier.weight(1f).height(32.dp),
-                                                                    contentPadding = PaddingValues(0.dp)
-                                                                ) {
-                                                                    Text("Autorizar", fontSize = 11.sp)
-                                                                }
-                                                            } else {
-                                                                OutlinedButton(
-                                                                    onClick = {
-                                                                        confirmDialogTitle = "Desativar Operador"
-                                                                        confirmDialogMessage = "Deseja mesmo desativar o operador ${op.email}?"
-                                                                        confirmDialogAction = { viewModel.deactivateOperator(op.uid) }
-                                                                    },
-                                                                    modifier = Modifier.weight(1f).height(32.dp),
-                                                                    contentPadding = PaddingValues(0.dp)
-                                                                ) {
-                                                                    Text("Desativar", fontSize = 11.sp)
-                                                                }
-                                                            }
-                                                            OutlinedButton(
-                                                                onClick = {
-                                                                    confirmDialogTitle = "Remover Operador"
-                                                                    confirmDialogMessage = "Deseja mesmo eliminar permanentemente o operador ${op.email}?"
-                                                                    confirmDialogAction = { viewModel.deleteOperator(op.uid) }
-                                                                },
-                                                                modifier = Modifier.weight(1f).height(32.dp),
-                                                                contentPadding = PaddingValues(0.dp),
-                                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                                                            ) {
-                                                                Text("Remover", fontSize = 11.sp)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    HorizontalDivider()
-                                    TextButton(
-                                        onClick = {
-                                            tempNewIdentifier = viewModel.superOperatorEmail
-                                            tempNewPass = ""
-                                            showSuperEditDialog = true
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = "Alterar credenciais do superoperador",
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Abrir Painel de Controlo"
+                                )
                             }
                         }
                     }
@@ -614,6 +490,51 @@ fun SettingsScreen(
                                         onCheckedChange = { viewModel.updateHideFinancialInfoInClientApp(it) }
                                     )
                                 }
+                                HorizontalDivider()
+                                val undeliveredCount = viewModel.getUndeliveredMessages().size
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        "Reenvio de Mensagens Pendentes",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                    Text(
+                                        if (undeliveredCount > 0) {
+                                            "Existem $undeliveredCount mensagem(ns) sem confirmação de entrega positiva."
+                                        } else {
+                                            "Todas as mensagens enviadas têm estado de entrega positivo."
+                                        },
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        enabled = undeliveredCount > 0 && !viewModel.isResendingUndeliveredEncrypted,
+                                        onClick = {
+                                            confirmDialogTitle = "Reenviar Mensagens Pendentes"
+                                            confirmDialogMessage = "Deseja repetir automaticamente o envio das $undeliveredCount mensagem(ns) que não tiveram estado de entrega positivo pela sua rota original?"
+                                            confirmDialogAction = {
+                                                viewModel.resendUndeliveredMessages(encryptedOnly = false)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            if (viewModel.isResendingUndeliveredEncrypted) {
+                                                "A reenviar mensagens pendentes..."
+                                            } else {
+                                                "Reenviar Pendentes ($undeliveredCount)"
+                                            },
+                                            maxLines = 1
+                                        )
+                                    }
+                                    viewModel.lastResendSummary?.let { summary ->
+                                        Text(
+                                            summary,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -623,6 +544,24 @@ fun SettingsScreen(
                                     Switch(
                                         checked = viewModel.missingPhoneReminderDays > 0,
                                         onCheckedChange = { viewModel.updateMissingPhoneReminderDays(if (it) 3 else 0) }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Tema Escuro", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            if (viewModel.darkThemeEnabled) "Ativado (recomendado)" else "Desativado (tema claro)",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = viewModel.darkThemeEnabled,
+                                        onCheckedChange = { viewModel.updateDarkThemeEnabled(it) }
                                     )
                                 }
 
@@ -997,7 +936,20 @@ fun SettingsScreen(
                     val isClientPaired = viewModel.clientLink != null
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("🔗 Emparelhar com Operador", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { isClientPairingExpanded = !isClientPairingExpanded },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("🔗 Emparelhar com Operador", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+                                Icon(
+                                    imageVector = if (isClientPairingExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Expandir/Colapsar"
+                                )
+                            }
+                            if (isClientPairingExpanded) {
                             Text(
                                 if (isClientPaired) "Estado: ✅ Dispositivo Vinculado ao Operador (apenas o operador pode desvincular)" else "Estado: ⏳ Aguardando Emparelhamento",
                                 fontSize = 12.sp,
@@ -1056,6 +1008,7 @@ fun SettingsScreen(
                             ) {
                                 Text("Vincular com Código SMS", maxLines = 1)
                             }
+                            }
                         }
                     }
                 }
@@ -1064,13 +1017,41 @@ fun SettingsScreen(
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("🔑 Entrar como Gestor / Super-Operador", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { isOperatorLoginExpanded = !isOperatorLoginExpanded },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("🔑 Entrar como Gestor / Super-Operador", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Icon(
+                                    imageVector = if (isOperatorLoginExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Expandir/Colapsar"
+                                )
+                            }
+                            if (isOperatorLoginExpanded) {
                             Text("Insira as suas credenciais para aceder ao modo administrativo ou registar-se:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                             OutlinedTextField(
+                                value = nameInput,
+                                onValueChange = { nameInput = it },
+                                label = { Text("Nome do Operador (obrigatório ao registar)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
                                 value = emailInput,
                                 onValueChange = { emailInput = it },
-                                label = { Text("Nome ou E-mail do Operador") },
+                                label = { Text("E-mail do Operador") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = phoneInput,
+                                onValueChange = { phoneInput = it },
+                                label = { Text("Telefone (obrigatório ao registar, ex.: 841234567)") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -1122,18 +1103,32 @@ fun SettingsScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        if (emailInput.isNotBlank() && passInput.isNotBlank()) {
-                                            viewModel.registerOperator(emailInput, passInput) { success, err ->
+                                        if (nameInput.isBlank() || emailInput.isBlank() || phoneInput.isBlank() || passInput.isBlank()) {
+                                            loginError = true
+                                            authMessage = "Preencha nome, e-mail válido, telefone válido e palavra-passe para registar."
+                                        } else if (!com.mattaatta.model.OperatorEmailValidator.isValid(emailInput)) {
+                                            loginError = true
+                                            authMessage = "Endereço de e-mail inválido."
+                                        } else if (!com.mattaatta.model.OperatorPhoneValidator.isValidMozambique(phoneInput)) {
+                                            loginError = true
+                                            authMessage = "Número de telefone inválido. Use 9 dígitos iniciados por 82–87 (com ou sem +258)."
+                                        } else {
+                                            loginError = false
+                                            viewModel.registerOperator(nameInput, emailInput, phoneInput, passInput) { success, msg ->
                                                 if (success) {
-                                                    authMessage = "Registo efetuado com sucesso!"
+                                                    loginError = false
+                                                    val info = msg ?: "Pedido enviado! Aguarda autorização do Super-Operador."
+                                                    authMessage = info
+                                                    showOperatorRegSuccessDialog = info
+                                                    nameInput = ""
                                                     emailInput = ""
+                                                    phoneInput = ""
                                                     passInput = ""
                                                 } else {
-                                                    authMessage = "Erro: ${err ?: "Falha no registo"}"
+                                                    loginError = true
+                                                    authMessage = "Erro: ${msg ?: "Falha no registo"}"
                                                 }
                                             }
-                                        } else {
-                                            authMessage = "Preencha e-mail e palavra-passe para registar."
                                         }
                                     },
                                     modifier = Modifier.weight(1f)
@@ -1141,11 +1136,591 @@ fun SettingsScreen(
                                     Text("Registar", maxLines = 1)
                                 }
                             }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    // ================= SUPER-OPERATOR CONTROL PANEL FULL-SCREEN WINDOW =================
+    if (showSuperOperatorPanelDialog && viewModel.isSuperOperator) {
+        LaunchedEffect(Unit) {
+            viewModel.syncPendingOpAutoDeleteSettings()
+            viewModel.fetchOperatorsList()
+        }
+        Dialog(
+            onDismissRequest = {
+                showSuperOperatorPanelDialog = false
+                longClickedOperatorUid = null
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Scaffold(
+                    topBar = {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    "👑 Painel de Controlo",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp
+                                )
+                            },
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = {
+                                        showSuperOperatorPanelDialog = false
+                                        longClickedOperatorUid = null
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Fechar Painel"
+                                    )
+                                }
+                            }
+                        )
+                    }
+                ) { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Remote Kill Switch
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "Controlo Global do Sistema",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Button(
+                                    onClick = {
+                                        confirmDialogTitle = if (viewModel.remoteSystemLocked) "Desbloquear Sistema" else "Bloquear Sistema Globalmente"
+                                        confirmDialogMessage = if (viewModel.remoteSystemLocked) "Deseja reativar o acesso de todas as aplicações?" else "Deseja bloquear remotamente todas as aplicações no sistema?"
+                                        confirmDialogAction = { viewModel.setRemoteSystemLock(!viewModel.remoteSystemLocked) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (viewModel.remoteSystemLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (viewModel.remoteSystemLocked) "🔓 Desbloquear Sistema Globalmente" else "🔒 Bloquear Remotamente Todas as Apps",
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        // Cadastrar Novo Operador (recolhível)
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                var newOpNameInput by remember { mutableStateOf("") }
+                                var newOpEmailInput by remember { mutableStateOf("") }
+                                var newOpPassInput by remember { mutableStateOf("") }
+                                var regOpMessage by remember { mutableStateOf<String?>(null) }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { isRegisterOperatorExpanded = !isRegisterOperatorExpanded },
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Cadastrar Novo Operador", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Icon(
+                                        imageVector = if (isRegisterOperatorExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Expandir/Colapsar"
+                                    )
+                                }
+
+                                if (isRegisterOperatorExpanded) {
+                                    OutlinedTextField(
+                                        value = newOpNameInput,
+                                        onValueChange = { newOpNameInput = it },
+                                        label = { Text("Nome do Novo Operador *") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = newOpEmailInput,
+                                        onValueChange = { newOpEmailInput = it },
+                                        label = { Text("E-mail do Novo Operador *") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = newOpPassInput,
+                                        onValueChange = { newOpPassInput = it },
+                                        label = { Text("Palavra-passe do Operador *") },
+                                        singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    val msgOp = regOpMessage
+                                    if (msgOp != null) {
+                                        Text(msgOp, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (newOpNameInput.isBlank() || newOpEmailInput.isBlank() || newOpPassInput.isBlank()) {
+                                                regOpMessage = "Preencha o nome, o e-mail válido e a palavra-passe."
+                                            } else if (!com.mattaatta.model.OperatorEmailValidator.isValid(newOpEmailInput)) {
+                                                regOpMessage = "Endereço de e-mail inválido."
+                                            } else {
+                                                viewModel.registerOperatorBySuper(newOpNameInput, newOpEmailInput, newOpPassInput) { success, msg ->
+                                                    regOpMessage = msg ?: if (success) "Operador cadastrado com sucesso!" else "Erro ao cadastrar operador"
+                                                    if (success) {
+                                                        newOpNameInput = ""
+                                                        newOpEmailInput = ""
+                                                        newOpPassInput = ""
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Cadastrar & Autorizar Operador", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Auto-delete pending operator authorization requests
+                        var nowTickMs by remember { mutableStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(viewModel.pendingOpAutoDeleteEnabled, showSuperOperatorPanelDialog) {
+                            while (viewModel.pendingOpAutoDeleteEnabled && showSuperOperatorPanelDialog) {
+                                nowTickMs = System.currentTimeMillis()
+                                kotlinx.coroutines.delay(30_000L)
+                            }
+                        }
+
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Eliminar pedidos pendentes automaticamente",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            if (viewModel.pendingOpAutoDeleteEnabled) {
+                                                "Ativo: elimina após ${viewModel.pendingOpAutoDeleteMinutes} min"
+                                            } else {
+                                                "Desativado"
+                                            },
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = viewModel.pendingOpAutoDeleteEnabled,
+                                        onCheckedChange = {
+                                            viewModel.updatePendingOpAutoDeleteEnabled(it)
+                                        }
+                                    )
+                                }
+
+                                if (viewModel.pendingOpAutoDeleteEnabled) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Tempo até eliminar:", fontSize = 12.sp)
+                                            Text(
+                                                "${viewModel.pendingOpAutoDeleteMinutes} min (máx. ${com.mattaatta.worker.PendingOperatorExpiryHelper.MAX_MINUTES})",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Slider(
+                                            value = viewModel.pendingOpAutoDeleteMinutes.toFloat(),
+                                            onValueChange = { viewModel.updatePendingOpAutoDeleteMinutes(it.toInt()) },
+                                            valueRange = com.mattaatta.worker.PendingOperatorExpiryHelper.MIN_MINUTES.toFloat()..com.mattaatta.worker.PendingOperatorExpiryHelper.MAX_MINUTES.toFloat()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Gestão de Operadores e Autorizações
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                val activeNonSuperCount = viewModel.operatorsList.count { !it.isSuperOperator && it.active }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Gestão de Operadores e Autorizações",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedButton(
+                                        enabled = activeNonSuperCount > 0,
+                                        onClick = {
+                                            deactivateAllPasswordInput = ""
+                                            deactivateAllPasswordError = null
+                                            showDeactivateAllPasswordDialog = true
+                                        },
+                                        modifier = Modifier.height(30.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                    ) {
+                                        Text("Desativar Todos", fontSize = 11.sp, maxLines = 1)
+                                    }
+                                }
+                                if (viewModel.operatorsList.any { !it.isSuperOperator }) {
+                                    Text(
+                                        "Prima longamente no nome do operador para mostrar Desativar e Remover.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (viewModel.operatorsList.isEmpty()) {
+                                    Text("Nenhum operador registado no sistema.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    viewModel.operatorsList.forEach { op: com.mattaatta.model.OperatorUser ->
+                                        val showSensitiveActions = longClickedOperatorUid == op.uid
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    val displayName = if (op.name.isNotBlank()) "${op.name} (${if (op.email.isNotBlank()) op.email else op.uid})" else if (op.email.isNotBlank()) op.email else op.uid
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .combinedClickable(
+                                                                onClick = {},
+                                                                onLongClick = {
+                                                                    if (!op.isSuperOperator) {
+                                                                        longClickedOperatorUid = if (showSensitiveActions) null else op.uid
+                                                                    }
+                                                                }
+                                                            )
+                                                    ) {
+                                                        Text(displayName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                                        if (op.phone.isNotBlank()) {
+                                                            Text("📞 ${op.phone}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                        if (viewModel.pendingOpAutoDeleteEnabled) {
+                                                            val remMin = com.mattaatta.worker.PendingOperatorExpiryHelper.remainingMinutes(
+                                                                op = op,
+                                                                nowMs = nowTickMs,
+                                                                expiryMinutes = viewModel.pendingOpAutoDeleteMinutes
+                                                            )
+                                                            if (remMin != null) {
+                                                                Text(
+                                                                    text = if (remMin <= 0) "Expirado — a eliminar..." else "Expira em $remMin min",
+                                                                    fontSize = 11.sp,
+                                                                    color = MaterialTheme.colorScheme.error
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    val statusText = when {
+                                                        op.isSuperOperator -> "👑 Super"
+                                                        !op.active -> "⛔ Desativado"
+                                                        !op.authorized -> "⏳ Pendente"
+                                                        else -> "✅ Ativo"
+                                                    }
+                                                    Text(statusText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                }
+
+                                                OutlinedButton(
+                                                    onClick = { operatorForClientsDialog = op },
+                                                    modifier = Modifier.fillMaxWidth().height(32.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                                ) {
+                                                    Text("Ver clientes", fontSize = 11.sp, maxLines = 1)
+                                                }
+
+                                                if (!op.isSuperOperator) {
+                                                    val showAuthorizeButton = !op.authorized || !op.active
+                                                    val showDeactivateButton = showSensitiveActions && op.authorized && op.active
+                                                    val showRemoveButton = showSensitiveActions
+                                                    if (showAuthorizeButton || showDeactivateButton || showRemoveButton) {
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            if (showAuthorizeButton) {
+                                                                Button(
+                                                                    onClick = {
+                                                                        confirmDialogTitle = "Autorizar Operador"
+                                                                        val phoneNote = if (op.phone.isNotBlank()) "\nSerá enviado SMS de autorização para ${op.phone}." else ""
+                                                                        confirmDialogMessage = "Deseja mesmo autorizar o operador ${op.email}?$phoneNote"
+                                                                        confirmDialogAction = {
+                                                                            viewModel.authorizeOperator(op.uid) { _, msg ->
+                                                                                if (!msg.isNullOrBlank()) {
+                                                                                    resultOutcomeMessage = msg
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    modifier = Modifier.weight(1f).height(32.dp),
+                                                                    contentPadding = PaddingValues(0.dp)
+                                                                ) {
+                                                                    Text("Autorizar", fontSize = 11.sp)
+                                                                }
+                                                            }
+                                                            if (showDeactivateButton) {
+                                                                OutlinedButton(
+                                                                    onClick = {
+                                                                        confirmDialogTitle = "Desativar Operador"
+                                                                        confirmDialogMessage = "Deseja mesmo desativar o operador ${op.email}?"
+                                                                        confirmDialogAction = {
+                                                                            viewModel.deactivateOperator(op.uid)
+                                                                            longClickedOperatorUid = null
+                                                                        }
+                                                                    },
+                                                                    modifier = Modifier.weight(1f).height(32.dp),
+                                                                    contentPadding = PaddingValues(0.dp)
+                                                                ) {
+                                                                    Text("Desativar", fontSize = 11.sp)
+                                                                }
+                                                            }
+                                                            if (showRemoveButton) {
+                                                                OutlinedButton(
+                                                                    onClick = {
+                                                                        confirmDialogTitle = "Remover Operador"
+                                                                        confirmDialogMessage = "Deseja mesmo eliminar permanentemente o operador ${op.email}?"
+                                                                        confirmDialogAction = {
+                                                                            viewModel.deleteOperator(op.uid)
+                                                                            longClickedOperatorUid = null
+                                                                        }
+                                                                    },
+                                                                    modifier = Modifier.weight(1f).height(32.dp),
+                                                                    contentPadding = PaddingValues(0.dp),
+                                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                                                ) {
+                                                                    Text("Remover", fontSize = 11.sp)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider()
+                        TextButton(
+                            onClick = {
+                                tempNewIdentifier = viewModel.superOperatorEmail
+                                tempNewPass = ""
+                                showSuperEditDialog = true
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Alterar credenciais do superoperador",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= SUPER-OPERATOR: NOMINAL CLIENT LIST DIALOG =================
+    operatorForClientsDialog?.let { selectedOp ->
+        var opClients by remember(selectedOp.uid) { mutableStateOf<List<com.mattaatta.model.Client>>(emptyList()) }
+        var isLoadingOpClients by remember(selectedOp.uid) { mutableStateOf(true) }
+        var opClientsError by remember(selectedOp.uid) { mutableStateOf<String?>(null) }
+        var opClientSearch by remember(selectedOp.uid) { mutableStateOf("") }
+
+        LaunchedEffect(selectedOp.uid) {
+            isLoadingOpClients = true
+            opClientsError = null
+            viewModel.fetchClientsForOperator(selectedOp.uid) { list, err ->
+                opClients = list
+                opClientsError = err
+                isLoadingOpClients = false
+            }
+        }
+
+        val query = opClientSearch.trim().lowercase(Locale.getDefault())
+        val filteredClients = remember(opClients, query) {
+            if (query.isEmpty()) opClients
+            else opClients.filter { it.name.lowercase(Locale.getDefault()).contains(query) }
+        }
+        val opLabel = selectedOp.name.ifBlank { selectedOp.email.ifBlank { selectedOp.uid } }
+
+        AlertDialog(
+            onDismissRequest = { operatorForClientsDialog = null },
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Clientes de $opLabel", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    if (!isLoadingOpClients && opClientsError == null) {
+                        Text(
+                            text = if (query.isEmpty()) {
+                                "Total: ${opClients.size}"
+                            } else {
+                                "Mostrando: ${filteredClients.size} de ${opClients.size}"
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = opClientSearch,
+                        onValueChange = { opClientSearch = it },
+                        label = { Text("Pesquisar por nome") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    when {
+                        isLoadingOpClients -> {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        }
+                        opClientsError != null -> {
+                            Text(
+                                text = opClientsError ?: "Erro ao carregar clientes.",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp
+                            )
+                        }
+                        opClients.isEmpty() -> {
+                            Text(
+                                text = "Nenhum cliente registado para este operador.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        filteredClients.isEmpty() -> {
+                            Text(
+                                text = "Nenhum cliente encontrado para \"$opClientSearch\".",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(filteredClients.size, key = { filteredClients[it].id }) { index ->
+                                    val client = filteredClients[index]
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = "${index + 1}. ${client.name.ifBlank { "Sem nome" }}",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                            if (client.phones.isNotEmpty()) {
+                                                Text(
+                                                    text = "📞 ${client.phones.joinToString(", ") { it.number }}",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (client.institutions.isNotEmpty()) {
+                                                Text(
+                                                    text = "🏛️ ${client.institutions.joinToString(", ")}",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (client.disciplines.isNotEmpty()) {
+                                                Text(
+                                                    text = "📘 ${client.disciplines.joinToString(", ")}",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            val activeLabel = when {
+                                                client.blocked -> "🚫 Bloqueado"
+                                                !client.active -> "⛔ Inativo"
+                                                else -> "✅ Ativo"
+                                            }
+                                            val paymentLabel = if (client.isPaid()) "Pago" else "Pendente"
+                                            Text(
+                                                text = "$activeLabel • $paymentLabel",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (client.isPaid() && client.active && !client.blocked) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { operatorForClientsDialog = null }) {
+                    Text("Fechar")
+                }
+            }
+        )
     }
 
     // ================= DYNAMIC INSTITUTIONS MANAGEMENT DIALOG =================
@@ -1844,6 +2419,97 @@ fun SettingsScreen(
             confirmButton = {
                 Button(onClick = { resultOutcomeMessage = null }) {
                     Text("OK")
+                }
+            }
+        )
+    }
+
+    if (showDeactivateAllPasswordDialog) {
+        val activeCount = viewModel.operatorsList.count { !it.isSuperOperator && it.active }
+        AlertDialog(
+            onDismissRequest = {
+                if (!deactivateAllVerifying) showDeactivateAllPasswordDialog = false
+            },
+            title = { Text("Desativar Todos os Operadores", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Esta ação irá desativar $activeCount operador(es) comum(ns) ativo(s). O Super-Operador não será desativado.\nIntroduza a palavra-passe do Super-Operador para confirmar:",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = deactivateAllPasswordInput,
+                        onValueChange = {
+                            deactivateAllPasswordInput = it
+                            deactivateAllPasswordError = null
+                        },
+                        label = { Text("Palavra-passe do Super-Operador") },
+                        singleLine = true,
+                        enabled = !deactivateAllVerifying,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    deactivateAllPasswordError?.let { err ->
+                        Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
+                    if (deactivateAllVerifying) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text("A verificar palavra-passe...", fontSize = 11.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !deactivateAllVerifying && deactivateAllPasswordInput.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        deactivateAllVerifying = true
+                        deactivateAllPasswordError = null
+                        viewModel.verifyPasswordAndDeactivateAllOperators(deactivateAllPasswordInput) { success, msg ->
+                            deactivateAllVerifying = false
+                            if (success) {
+                                showDeactivateAllPasswordDialog = false
+                                deactivateAllPasswordInput = ""
+                                longClickedOperatorUid = null
+                                resultOutcomeMessage = msg ?: "Operadores desativados com sucesso."
+                            } else {
+                                deactivateAllPasswordError = msg ?: "Palavra-passe incorreta."
+                            }
+                        }
+                    }
+                ) {
+                    Text("Confirmar e Desativar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !deactivateAllVerifying,
+                    onClick = {
+                        showDeactivateAllPasswordDialog = false
+                        deactivateAllPasswordInput = ""
+                        deactivateAllPasswordError = null
+                    }
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    showOperatorRegSuccessDialog?.let { regMsg ->
+        AlertDialog(
+            onDismissRequest = { showOperatorRegSuccessDialog = null },
+            title = { Text("Pedido Pendente de Autorização", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = { Text(regMsg) },
+            confirmButton = {
+                Button(onClick = { showOperatorRegSuccessDialog = null }) {
+                    Text("Entendi")
                 }
             }
         )

@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -20,23 +21,30 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Drafts
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WarningAmber
+import com.mattaatta.ui.theme.MattaattaColors
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.CompositionLocalProvider
@@ -64,20 +72,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.mattaatta.model.Client
 import com.mattaatta.model.Phone
 import com.mattaatta.model.Route
+import com.mattaatta.model.RouteSelectionState
 import com.mattaatta.model.Message
 import com.mattaatta.model.MessageDraft
 import com.mattaatta.model.ResendMessageRequest
 import com.mattaatta.model.ScheduledMessage
+import com.mattaatta.model.SentMessageBatch
+import com.mattaatta.model.SentMessageBatchHelper
 import com.mattaatta.viewmodel.MainViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 private data class DiscOption(
     val inst: String,
@@ -120,12 +134,18 @@ fun MessagesScreen(
             Route.TWILIO to "Gateway"
         )
     }
-    val selectedWizardRoutes = remember { mutableStateMapOf<Route, Boolean>() }
-    var encryptMessage by remember { mutableStateOf(viewModel.lastEncryptEnabled) }
+    val selectedWizardRouteStates = remember { mutableStateMapOf<Route, RouteSelectionState>() }
     LaunchedEffect(showCreateWizard) {
         if (showCreateWizard) {
-            allRoutes.forEach { r -> selectedWizardRoutes[r] = (r == Route.SIM) }
-            encryptMessage = viewModel.lastEncryptEnabled
+            val saved = viewModel.lastRouteStates
+            val hasAny = allRoutes.any { (saved[it] ?: RouteSelectionState.NONE) != RouteSelectionState.NONE }
+            allRoutes.forEach { r ->
+                selectedWizardRouteStates[r] = if (hasAny) {
+                    saved[r] ?: RouteSelectionState.NONE
+                } else {
+                    if (r == Route.SIM) RouteSelectionState.PLAIN else RouteSelectionState.NONE
+                }
+            }
         }
     }
 
@@ -157,6 +177,7 @@ fun MessagesScreen(
     var quickResendMessage by remember { mutableStateOf<Message?>(null) }
     var viewDraftDialog by remember { mutableStateOf<MessageDraft?>(null) }
     var viewMessageDialog by remember { mutableStateOf<Message?>(null) }
+    var viewBatchDialog by remember { mutableStateOf<SentMessageBatch?>(null) }
     var scheduledToDelete by remember { mutableStateOf<ScheduledMessage?>(null) }
     var reviewScheduled by remember { mutableStateOf<ScheduledMessage?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -196,27 +217,59 @@ fun MessagesScreen(
     var pendingDisciplinesText by remember { mutableStateOf("") }
 
     val sdf = SimpleDateFormat("dd-MM-yyyy HH:mm", Locale.getDefault())
+    val searchClientsById = remember(viewModel.clients) { viewModel.clients.associateBy { it.id } }
 
-    val filteredMessages = viewModel.messages.filter { msg ->
-        msg.text.contains(searchQuery, ignoreCase = true)
+    val filteredMessages = remember(viewModel.messages, searchQuery, searchClientsById) {
+        viewModel.messages.filter { msg ->
+            com.mattaatta.model.MessageSearchHelper.matchesMessage(
+                query = searchQuery,
+                msg = msg,
+                client = searchClientsById[msg.clientId],
+                formattedDate = sdf.format(Date(msg.timestamp))
+            )
+        }
     }
 
     val undeliveredMessages = viewModel.getUndeliveredMessages()
-    val filteredPendingMessages = undeliveredMessages.filter { msg ->
-        msg.text.contains(searchQuery, ignoreCase = true)
+    val filteredPendingMessages = remember(undeliveredMessages, searchQuery, searchClientsById) {
+        undeliveredMessages.filter { msg ->
+            com.mattaatta.model.MessageSearchHelper.matchesMessage(
+                query = searchQuery,
+                msg = msg,
+                client = searchClientsById[msg.clientId],
+                formattedDate = sdf.format(Date(msg.timestamp))
+            )
+        }
+    }
+
+    val filteredDrafts = remember(viewModel.messageDrafts, searchQuery) {
+        viewModel.messageDrafts.filter { draft ->
+            com.mattaatta.model.MessageSearchHelper.matchesDraft(searchQuery, draft)
+        }
+    }
+
+    val filteredScheduled = remember(viewModel.scheduledMessages, searchQuery, searchClientsById) {
+        viewModel.scheduledMessages.filter { sched ->
+            com.mattaatta.model.MessageSearchHelper.matchesScheduled(
+                query = searchQuery,
+                sched = sched,
+                clientsById = searchClientsById,
+                formattedDate = sdf.format(Date(sched.scheduledTimestamp))
+            )
+        }
     }
 
     val activeTabVisibleIds: List<String> = when (pagerState.currentPage) {
-        0 -> viewModel.messageDrafts.map { it.id }
-        1 -> filteredMessages.map { it.id }
-        2 -> viewModel.scheduledMessages.map { it.id }
-        else -> filteredPendingMessages.map { it.id }
+        0 -> filteredMessages.map { it.id }
+        1 -> filteredPendingMessages.map { it.id }
+        2 -> filteredDrafts.map { it.id }
+        else -> filteredScheduled.map { it.id }
     }
     val activeSelectedIds: Set<String> = when (pagerState.currentPage) {
-        0 -> selectedDraftIds.intersect(activeTabVisibleIds.toSet())
-        1 -> selectedMessageIds.intersect(activeTabVisibleIds.toSet())
-        2 -> selectedScheduledIds.intersect(activeTabVisibleIds.toSet())
-        else -> selectedPendingIds.intersect(activeTabVisibleIds.toSet())
+        0 -> selectedMessageIds.intersect(activeTabVisibleIds.toSet())
+        1 -> selectedPendingIds.intersect(activeTabVisibleIds.toSet())
+        2 -> selectedDraftIds.intersect(activeTabVisibleIds.toSet())
+        else -> selectedScheduledIds.intersect(activeTabVisibleIds.toSet())
     }
     val allActiveSelected = activeTabVisibleIds.isNotEmpty() && activeSelectedIds.size == activeTabVisibleIds.size
 
@@ -239,14 +292,15 @@ fun MessagesScreen(
     fun toggleSelectAllActive() {
         val target = if (allActiveSelected) emptySet() else activeTabVisibleIds.toSet()
         when (pagerState.currentPage) {
-            0 -> selectedDraftIds = target
-            1 -> selectedMessageIds = target
-            2 -> selectedScheduledIds = target
-            else -> selectedPendingIds = target
+            0 -> selectedMessageIds = target
+            1 -> selectedPendingIds = target
+            2 -> selectedDraftIds = target
+            else -> selectedScheduledIds = target
         }
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (viewModel.isOperatorMode) {
@@ -278,25 +332,62 @@ fun MessagesScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.CenterStart
+                        .height(40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MattaattaColors.CardBorder)
                 ) {
-                    if (searchQuery.isEmpty()) {
-                        Text("Pesquisar mensagens...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    "Pesquisar mensagens...",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    maxLines = 1
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = LocalTextStyle.current.copy(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Limpar pesquisa",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                    )
                 }
                 if (viewModel.isOperatorMode && !selectionMode && activeTabVisibleIds.isNotEmpty()) {
                     Spacer(modifier = Modifier.width(4.dp))
@@ -317,7 +408,114 @@ fun MessagesScreen(
 
             if (!viewModel.isOperatorMode) {
                 Text("Mensagens Recebidas", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                val bannerCtx = androidx.compose.ui.platform.LocalContext.current
+                val bannerPm = remember(bannerCtx) {
+                    bannerCtx.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                }
+                val bannerIgnoringBattery = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    bannerPm?.isIgnoringBatteryOptimizations(bannerCtx.packageName) == true
+                } else {
+                    true
+                }
+                var bannerRefreshTick by remember { mutableStateOf(0) }
+                val requiredBannerPerms = remember {
+                    buildList {
+                        add(android.Manifest.permission.RECEIVE_SMS)
+                        add(android.Manifest.permission.READ_SMS)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            add(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            add(android.Manifest.permission.BLUETOOTH_CONNECT)
+                        }
+                    }
+                }
+                val missingBannerPerms = remember(bannerRefreshTick) {
+                    requiredBannerPerms.filter { perm ->
+                        androidx.core.content.ContextCompat.checkSelfPermission(
+                            bannerCtx,
+                            perm
+                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    }
+                }
+                val multiPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+                ) {
+                    bannerRefreshTick++
+                }
+                val serviceRunning = com.mattaatta.service.ClientTtsListenerService.isRunning
+                if (!bannerIgnoringBattery || missingBannerPerms.isNotEmpty() || !serviceRunning) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                "⚠️ Para ler mensagens com o ecrã bloqueado:",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                "Serviço: ${if (serviceRunning) "Ativo" else "Parado"}" +
+                                    if (missingBannerPerms.isNotEmpty()) {
+                                        " • Falta: " + missingBannerPerms.joinToString(", ") {
+                                            when (it) {
+                                                android.Manifest.permission.RECEIVE_SMS -> "SMS"
+                                                android.Manifest.permission.READ_SMS -> "Ler SMS"
+                                                android.Manifest.permission.POST_NOTIFICATIONS -> "Notificações"
+                                                android.Manifest.permission.BLUETOOTH_CONNECT -> "Bluetooth"
+                                                else -> it
+                                            }
+                                        }
+                                    } else {
+                                        ""
+                                    },
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (missingBannerPerms.isNotEmpty()) {
+                                    Button(
+                                        onClick = { multiPermLauncher.launch(missingBannerPerms.toTypedArray()) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) { Text("Ativar permissões", fontSize = 11.sp) }
+                                }
+                                if (!bannerIgnoringBattery && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            try {
+                                                bannerCtx.startActivity(
+                                                    android.content.Intent(
+                                                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                                        android.net.Uri.parse("package:${bannerCtx.packageName}")
+                                                    )
+                                                )
+                                            } catch (_: Exception) {
+                                                bannerCtx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) { Text("Sem restrição", fontSize = 11.sp) }
+                                }
+                                if (!serviceRunning) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            com.mattaatta.service.ClientTtsListenerService.startKeepAlive(bannerCtx)
+                                            bannerRefreshTick++
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) { Text("Iniciar", fontSize = 11.sp) }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 val appSourceMessages = if (viewModel.clientLink != null) {
                     viewModel.clientInboxMessages
                 } else {
@@ -452,24 +650,18 @@ fun MessagesScreen(
                     selectedTabIndex = pagerState.currentPage,
                     edgePadding = 0.dp
                 ) {
+                    val clientsById = remember(viewModel.clients) { viewModel.clients.associateBy { it.id } }
+                    val sentBatches = remember(filteredMessages, clientsById) {
+                        SentMessageBatchHelper.groupMessages(filteredMessages, clientsById)
+                    }
                     Tab(
                         selected = pagerState.currentPage == 0,
                         onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
-                        text = { Text("Rascunhos (${viewModel.messageDrafts.size})", fontSize = 11.sp, maxLines = 1) }
+                        text = { Text("Enviadas (${sentBatches.size})", fontSize = 11.sp, maxLines = 1) }
                     )
                     Tab(
                         selected = pagerState.currentPage == 1,
                         onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
-                        text = { Text("Enviadas (${filteredMessages.size})", fontSize = 11.sp, maxLines = 1) }
-                    )
-                    Tab(
-                        selected = pagerState.currentPage == 2,
-                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(2) } },
-                        text = { Text("Agendadas (${viewModel.scheduledMessages.size})", fontSize = 11.sp, maxLines = 1) }
-                    )
-                    Tab(
-                        selected = pagerState.currentPage == 3,
-                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(3) } },
                         text = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -486,6 +678,16 @@ fun MessagesScreen(
                                 }
                             }
                         }
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 2,
+                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(2) } },
+                        text = { Text("Rascunhos (${filteredDrafts.size})", fontSize = 11.sp, maxLines = 1) }
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 3,
+                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(3) } },
+                        text = { Text("Agendadas (${filteredScheduled.size})", fontSize = 11.sp, maxLines = 1) }
                     )
                 }
                 if (selectionMode) {
@@ -530,14 +732,14 @@ fun MessagesScreen(
                                         fontSize = 11.sp
                                     )
                                 }
-                                if (pagerState.currentPage == 1 || pagerState.currentPage == 3) {
+                                if (pagerState.currentPage == 0 || pagerState.currentPage == 1) {
                                     IconButton(
                                         onClick = { showResendDialog = true },
                                         enabled = activeSelectedIds.isNotEmpty(),
                                         modifier = Modifier.size(34.dp)
                                     ) {
                                         Icon(
-                                            Icons.Default.Send,
+                                            Icons.AutoMirrored.Filled.Send,
                                             contentDescription = "Reenviar selecionadas",
                                             tint = if (activeSelectedIds.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                                             modifier = Modifier.size(18.dp)
@@ -567,20 +769,22 @@ fun MessagesScreen(
                     modifier = Modifier.fillMaxWidth().weight(1f)
                 ) { page ->
                     when (page) {
-                        0 -> {
+                        2 -> {
                         // Rascunhos Subtab
                         Box(modifier = Modifier.fillMaxSize()) {
-                            if (viewModel.messageDrafts.isEmpty()) {
-                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text("Nenhum rascunho guardado.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                            if (filteredDrafts.isEmpty()) {
+                                EmptyStateView(
+                                    icon = Icons.Default.Drafts,
+                                    title = "Nenhum rascunho guardado",
+                                    subtitle = "Ao sair de uma nova mensagem, ela é salva aqui automaticamente."
+                                )
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = 70.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    items(viewModel.messageDrafts, key = { it.id }) { draft ->
+                                    items(filteredDrafts, key = { it.id }) { draft ->
                                         val isSelected = selectionMode && draft.id in selectedDraftIds
                                         Card(
                                             modifier = Modifier
@@ -602,12 +806,17 @@ fun MessagesScreen(
                                                         }
                                                     }
                                                 ),
+                                            shape = RoundedCornerShape(14.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSelected) MaterialTheme.colorScheme.primary else MattaattaColors.CardBorder
+                                            ),
                                             colors = if (isSelected) {
-                                                CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                                                CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
                                             } else {
-                                                CardDefaults.cardColors()
+                                                CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                             },
-                                            elevation = CardDefaults.cardElevation(2.dp)
+                                            elevation = CardDefaults.cardElevation(1.dp)
                                         ) {
                                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Row(
@@ -657,25 +866,36 @@ fun MessagesScreen(
                             }
                         }
                     }
-                    1 -> {
-                        // Enviadas Subtab
+                    0 -> {
+                        // Enviadas Subtab (agrupadas por envio em lote)
+                        val clientsById = remember(viewModel.clients) { viewModel.clients.associateBy { it.id } }
+                        val sentBatches = remember(filteredMessages, clientsById) {
+                            SentMessageBatchHelper.groupMessages(filteredMessages, clientsById)
+                        }
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 70.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (filteredMessages.isEmpty()) {
+                            if (sentBatches.isEmpty()) {
                                 item {
-                                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                        Text("Nenhuma mensagem registada.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Box(modifier = Modifier.fillMaxWidth().padding(top = 48.dp)) {
+                                        EmptyStateView(
+                                            icon = Icons.Default.MarkEmailRead,
+                                            title = "Nenhuma mensagem enviada",
+                                            subtitle = "As mensagens enviadas pelo operador aparecem aqui."
+                                        )
                                     }
                                 }
                             } else {
-                                items(filteredMessages, key = { it.id }) { msg ->
-                                    val client = viewModel.clients.find { it.id == msg.clientId }
-                                    val clientName = client?.name ?: "Cliente #${msg.clientId}"
-                                    val clientDiscipline = client?.disciplines?.joinToString(", ") ?: "Geral"
-                                    val isSelected = selectionMode && msg.id in selectedMessageIds
+                                items(sentBatches, key = { it.id }) { batch ->
+                                    val batchMsgIds = batch.messages.map { it.id }.toSet()
+                                    val isSelected = selectionMode && batchMsgIds.all { it in selectedMessageIds }
+                                    val discLabel = batch.disciplines.joinToString(", ").ifBlank { "Geral" }
+                                    val instLabel = batch.institutions.joinToString(", ").ifBlank { "Geral" }
+                                    val routesLabel = batch.routes.joinToString(", ") { routeLabels[it] ?: it.name }
+                                    val formattedDate = sdf.format(Date(batch.timestamp))
+                                    val progressFraction = if (batch.totalCount == 0) 0f else batch.deliveredCount.toFloat() / batch.totalCount.toFloat()
 
                                     Card(
                                         modifier = Modifier
@@ -683,26 +903,39 @@ fun MessagesScreen(
                                             .combinedClickable(
                                                 onClick = {
                                                     if (selectionMode) {
-                                                        toggleMessageSelection(msg.id)
+                                                        selectedMessageIds = if (isSelected) {
+                                                            selectedMessageIds - batchMsgIds
+                                                        } else {
+                                                            selectedMessageIds + batchMsgIds
+                                                        }
                                                     } else {
-                                                        viewMessageDialog = msg
+                                                        viewBatchDialog = batch
                                                     }
                                                 },
                                                 onLongClick = {
                                                     if (!selectionMode) {
                                                         selectionMode = true
-                                                        selectedMessageIds = setOf(msg.id)
+                                                        selectedMessageIds = batchMsgIds
                                                     } else {
-                                                        toggleMessageSelection(msg.id)
+                                                        selectedMessageIds = if (isSelected) {
+                                                            selectedMessageIds - batchMsgIds
+                                                        } else {
+                                                            selectedMessageIds + batchMsgIds
+                                                        }
                                                     }
                                                 }
                                             ),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) MaterialTheme.colorScheme.primary else MattaattaColors.CardBorder
+                                        ),
                                         colors = if (isSelected) {
-                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
                                         } else {
-                                            CardDefaults.cardColors()
+                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                         },
-                                        elevation = CardDefaults.cardElevation(2.dp)
+                                        elevation = CardDefaults.cardElevation(1.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -711,16 +944,58 @@ fun MessagesScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Text(text = "Cliente: $clientName", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(text = "Disciplina: $clientDiscipline", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(text = msg.text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                Text(text = "Rota: ${msg.route} • ${if (msg.delivered) "Entregue" else "Pendente/Sem Relatório"}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(
+                                                    text = "Disciplina: $discLabel",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Instituição: $instLabel",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Data/Hora: $formattedDate • Rotas: $routesLabel",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "Entrega: ${batch.deliveryPercent}% (${batch.deliveredCount}/${batch.totalCount})",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (batch.deliveryPercent == 100) MattaattaColors.Success else MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                                LinearProgressIndicator(
+                                                    progress = { progressFraction },
+                                                    modifier = Modifier.fillMaxWidth().height(5.dp),
+                                                    color = if (batch.deliveryPercent == 100) MattaattaColors.Success else MaterialTheme.colorScheme.primary,
+                                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                                )
                                             }
                                             if (viewModel.isOperatorMode && selectionMode) {
                                                 Checkbox(
                                                     checked = isSelected,
-                                                    onCheckedChange = { toggleMessageSelection(msg.id) }
+                                                    onCheckedChange = {
+                                                        selectedMessageIds = if (isSelected) {
+                                                            selectedMessageIds - batchMsgIds
+                                                        } else {
+                                                            selectedMessageIds + batchMsgIds
+                                                        }
+                                                    }
                                                 )
                                             }
                                         }
@@ -729,19 +1004,21 @@ fun MessagesScreen(
                             }
                         }
                     }
-                    2 -> {
+                    3 -> {
                         // Agendadas Subtab
-                        if (viewModel.scheduledMessages.isEmpty()) {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("Nenhuma mensagem agendada.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                        if (filteredScheduled.isEmpty()) {
+                            EmptyStateView(
+                                icon = Icons.Default.Schedule,
+                                title = "Nenhuma mensagem agendada",
+                                subtitle = "Programe envios futuros ao criar uma nova mensagem."
+                            )
                         } else {
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(bottom = 70.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(viewModel.scheduledMessages, key = { it.id }) { sched ->
+                                items(filteredScheduled, key = { it.id }) { sched ->
                                     val isSelected = selectionMode && sched.id in selectedScheduledIds
                                     Card(
                                         modifier = Modifier
@@ -761,13 +1038,19 @@ fun MessagesScreen(
                                                     }
                                                 }
                                             ),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) MaterialTheme.colorScheme.primary else MattaattaColors.CardBorder
+                                        ),
                                         colors = CardDefaults.cardColors(
                                             containerColor = if (isSelected) {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                                             } else {
-                                                MaterialTheme.colorScheme.surfaceVariant
+                                                MaterialTheme.colorScheme.surface
                                             }
-                                        )
+                                        ),
+                                        elevation = CardDefaults.cardElevation(1.dp)
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Row(
@@ -827,12 +1110,14 @@ fun MessagesScreen(
                             }
                         }
                     }
-                    3 -> {
+                    1 -> {
                         // Pendentes Subtab
                         if (filteredPendingMessages.isEmpty() && viewModel.lastResendSummary == null) {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("Nenhuma mensagem pendente de entrega.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            EmptyStateView(
+                                icon = Icons.Default.MarkEmailRead,
+                                title = "Tudo entregue",
+                                subtitle = "Nenhuma mensagem pendente de entrega."
+                            )
                         } else {
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
@@ -843,36 +1128,56 @@ fun MessagesScreen(
                                     item(key = "pending_header_card") {
                                         Card(
                                             modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(14.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (undeliveredMessages.isNotEmpty()) {
+                                                    MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                                }
+                                            ),
                                             colors = CardDefaults.cardColors(
                                                 containerColor = if (undeliveredMessages.isNotEmpty()) {
-                                                    MaterialTheme.colorScheme.errorContainer
+                                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
                                                 } else {
-                                                    MaterialTheme.colorScheme.primaryContainer
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                                 }
                                             )
                                         ) {
                                             Column(
-                                                modifier = Modifier.padding(12.dp),
+                                                modifier = Modifier.padding(14.dp),
                                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 if (undeliveredMessages.isNotEmpty()) {
-                                                    Text(
-                                                        "⚠️ ${undeliveredMessages.size} Mensagem(ns) Pendente(s) de Entrega",
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 13.sp,
-                                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.WarningAmber,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Text(
+                                                            "${undeliveredMessages.size} mensagem(ns) pendente(s)",
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 13.sp,
+                                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                                        )
+                                                    }
                                                     Text(
                                                         "Pode reenviar todas agora ou individualmente. Apenas mensagens efetivamente entregues saem desta lista.",
                                                         fontSize = 11.sp,
-                                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
                                                     )
                                                     Button(
                                                         onClick = { viewModel.resendUndeliveredMessages() },
                                                         enabled = !viewModel.isResendingUndeliveredEncrypted,
                                                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                                                         modifier = Modifier.height(34.dp),
-                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
                                                     ) {
                                                         Text(
                                                             if (viewModel.isResendingUndeliveredEncrypted) "A reenviar..." else "Reenviar Todas",
@@ -900,13 +1205,15 @@ fun MessagesScreen(
                                 items(filteredPendingMessages, key = { it.id }) { msg ->
                                     val client = viewModel.clients.find { it.id == msg.clientId }
                                     val clientName = client?.name ?: "ID #${msg.clientId}"
+                                    val initials = clientInitials(clientName)
                                     val routeLabel = when (msg.route) {
                                         Route.SIM -> "SIM"
                                         Route.APP_DIRETO -> "App"
-                                        Route.DIRECT_ENCRYPTED -> "App Encriptada"
+                                        Route.DIRECT_ENCRYPTED -> "App"
                                         Route.TWILIO -> "Gateway"
                                         else -> msg.route.name
                                     }
+                                    val isEncrypted = msg.route == Route.DIRECT_ENCRYPTED
                                     val isSelected = selectionMode && msg.id in selectedPendingIds
 
                                     Card(
@@ -929,36 +1236,89 @@ fun MessagesScreen(
                                                     }
                                                 }
                                             ),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) MaterialTheme.colorScheme.primary else MattaattaColors.CardBorder
+                                        ),
                                         colors = if (isSelected) {
-                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
                                         } else {
-                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                         },
-                                        elevation = CardDefaults.cardElevation(2.dp)
+                                        elevation = CardDefaults.cardElevation(1.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(12.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .background(
+                                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                                                        shape = CircleShape
+                                                    ),
+                                                contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
-                                                    text = "$clientName • $routeLabel",
+                                                    text = initials,
+                                                    fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    fontSize = 13.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    color = MaterialTheme.colorScheme.onErrorContainer
                                                 )
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = clientName,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                        ) {
+                                                            if (isEncrypted) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Lock,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(10.dp)
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = routeLabel,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                                 Text(
                                                     text = msg.text,
                                                     fontSize = 12.sp,
                                                     maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                                                 )
                                                 Text(
                                                     text = sdf.format(Date(msg.timestamp)),
@@ -1069,7 +1429,7 @@ fun MessagesScreen(
         } else {
             messageTextInput.isNotBlank()
         }
-        val anyRouteSelected = selectedWizardRoutes.values.any { it }
+        val anyRouteSelected = selectedWizardRouteStates.values.any { it != RouteSelectionState.NONE }
         val canSend = criteriaChosen && selectedCount > 0 && messageFilled && anyRouteSelected
 
         Dialog(
@@ -1404,36 +1764,74 @@ fun MessagesScreen(
                             )
                         }
 
-                        val wizardContext = LocalContext.current
-                        OutlinedButton(
-                            onClick = {
-                                val cal = java.util.Calendar.getInstance()
+                    }
+
+                    val wizardContext = LocalContext.current
+                    var scheduleTimeError by remember { mutableStateOf<String?>(null) }
+                    val isScheduledFuture = remember(dateTimeInput) {
+                        try {
+                            val parsed = sdf.parse(dateTimeInput)
+                            parsed != null && parsed.time > System.currentTimeMillis()
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                    val openFutureSchedulePicker = {
+                        val nowCal = java.util.Calendar.getInstance()
+                        val startCal = java.util.Calendar.getInstance().apply {
+                            if (isScheduledFuture) {
                                 try {
-                                    sdf.parse(dateTimeInput)?.let { cal.time = it }
+                                    sdf.parse(dateTimeInput)?.let { time = it }
                                 } catch (_: Exception) {}
-                                DatePickerDialog(
+                            } else {
+                                add(java.util.Calendar.HOUR_OF_DAY, 1)
+                                set(java.util.Calendar.SECOND, 0)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                            }
+                        }
+                        val dateDialog = DatePickerDialog(
+                            wizardContext,
+                            { _, y, m, d ->
+                                TimePickerDialog(
                                     wizardContext,
-                                    { _, y, m, d ->
-                                        TimePickerDialog(
-                                            wizardContext,
-                                            { _, h, min ->
-                                                dateTimeInput = String.format(Locale.getDefault(), "%02d-%02d-%d %02d:%02d", d, m + 1, y, h, min)
-                                            },
-                                            cal.get(java.util.Calendar.HOUR_OF_DAY),
-                                            cal.get(java.util.Calendar.MINUTE),
-                                            true
-                                        ).show()
+                                    { _, h, min ->
+                                        val pickedCal = java.util.Calendar.getInstance().apply {
+                                            set(y, m, d, h, min, 0)
+                                            set(java.util.Calendar.MILLISECOND, 0)
+                                        }
+                                        if (pickedCal.timeInMillis > System.currentTimeMillis()) {
+                                            dateTimeInput = String.format(
+                                                Locale.getDefault(),
+                                                "%02d-%02d-%d %02d:%02d",
+                                                d,
+                                                m + 1,
+                                                y,
+                                                h,
+                                                min
+                                            )
+                                            scheduleTimeError = null
+                                        } else {
+                                            scheduleTimeError = "Escolha um horário futuro."
+                                        }
                                     },
-                                    cal.get(java.util.Calendar.YEAR),
-                                    cal.get(java.util.Calendar.MONTH),
-                                    cal.get(java.util.Calendar.DAY_OF_MONTH)
+                                    startCal.get(java.util.Calendar.HOUR_OF_DAY),
+                                    startCal.get(java.util.Calendar.MINUTE),
+                                    true
                                 ).show()
                             },
-                            modifier = Modifier.fillMaxWidth().height(36.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                        ) {
-                            Text("Agendar / Data: $dateTimeInput", fontSize = 11.sp)
+                            startCal.get(java.util.Calendar.YEAR),
+                            startCal.get(java.util.Calendar.MONTH),
+                            startCal.get(java.util.Calendar.DAY_OF_MONTH)
+                        )
+                        val todayStart = java.util.Calendar.getInstance().apply {
+                            timeInMillis = nowCal.timeInMillis
+                            set(java.util.Calendar.HOUR_OF_DAY, 0)
+                            set(java.util.Calendar.MINUTE, 0)
+                            set(java.util.Calendar.SECOND, 0)
+                            set(java.util.Calendar.MILLISECOND, 0)
                         }
+                        dateDialog.datePicker.minDate = todayStart.timeInMillis
+                        dateDialog.show()
                     }
 
                     Row(
@@ -1445,30 +1843,40 @@ fun MessagesScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         allRoutes.forEach { route ->
-                            val isChecked = selectedWizardRoutes[route] == true
-                            FilterChip(
-                                selected = isChecked,
-                                onClick = { selectedWizardRoutes[route] = !isChecked },
-                                label = { Text(routeLabels[route] ?: route.name, fontSize = 11.sp, maxLines = 1) }
+                            val state = selectedWizardRouteStates[route] ?: RouteSelectionState.NONE
+                            RouteChipWithLockBadge(
+                                label = routeLabels[route] ?: route.name,
+                                state = state,
+                                onClick = { selectedWizardRouteStates[route] = state.next() }
                             )
                         }
-                        IconButton(
-                            onClick = { encryptMessage = !encryptMessage },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .semantics {
-                                    contentDescription = if (encryptMessage) {
-                                        "Criptografar mensagem: ativado"
-                                    } else {
-                                        "Criptografar mensagem: desativado"
-                                    }
-                                }
+                    }
+
+                    // Schedule button strictly below the routes row
+                    if (isScheduledFuture) {
+                        OutlinedButton(
+                            onClick = openFutureSchedulePicker,
+                            modifier = Modifier.fillMaxWidth().height(36.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                         ) {
-                            EncryptionPadlockIcon(
-                                locked = encryptMessage,
-                                modifier = Modifier.size(24.dp)
-                            )
+                            Text("Agendar / Data: $dateTimeInput", fontSize = 11.sp)
                         }
+                    } else {
+                        TextButton(
+                            onClick = openFutureSchedulePicker,
+                            modifier = Modifier.fillMaxWidth().height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        ) {
+                            Text("Definir horário futuro", fontSize = 11.sp)
+                        }
+                    }
+                    scheduleTimeError?.let { err ->
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
                     }
 
                     // Action buttons row (Cancel, Back, Send)
@@ -1570,18 +1978,34 @@ fun MessagesScreen(
                     }
 
                     if (twoDiscSendMode == 1) {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Atrás em minutos (< 31 min):", fontSize = 11.sp)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            OutlinedTextField(
-                                value = delayMinutesInput,
-                                onValueChange = {
-                                    val num = it.toIntOrNull() ?: 10
-                                    if (num < 31) delayMinutesInput = it
+                        val currentDelayMinutes = (delayMinutesInput.toIntOrNull() ?: 10).coerceIn(1, 30)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Atraso em minutos:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Slider(
+                                value = currentDelayMinutes.toFloat(),
+                                onValueChange = { value ->
+                                    delayMinutesInput = kotlin.math.round(value).toInt().coerceIn(1, 30).toString()
                                 },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.width(70.dp)
+                                valueRange = 1f..30f,
+                                steps = 28,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = if (currentDelayMinutes == 1) "1 minuto" else "$currentDelayMinutes minutos",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
@@ -1677,11 +2101,89 @@ fun MessagesScreen(
                         timestamp = System.currentTimeMillis()
                     }
 
-                    val chosenRoutes = allRoutes.filter { selectedWizardRoutes[it] == true }.toSet().toList().ifEmpty { listOf(Route.SIM) }
-                    val discStr = if (pendingDisciplinesText.isNotBlank()) pendingDisciplinesText else selectedDisciplinesMap.filter { it.value }.keys.joinToString(", ")
-                    viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false, chosenRoutes, encryptMessage)
-                    if (selectedDisciplinesMap.filter { it.value }.keys.size == 2 && messageTextInputSecond.isNotBlank()) {
-                        viewModel.createScheduledMessage(targetIds, messageTextInputSecond, timestamp + (delayMinutesInput.toLongOrNull() ?: 10L) * 60000L, chosenInsts, discStr, false, chosenRoutes, encryptMessage)
+                    val currentRouteStates = allRoutes.associateWith {
+                        selectedWizardRouteStates[it] ?: RouteSelectionState.NONE
+                    }
+                    viewModel.updateLastRouteStates(currentRouteStates)
+                    val plainRoutes = allRoutes.filter { currentRouteStates[it] == RouteSelectionState.PLAIN }
+                        .ifEmpty {
+                            if (allRoutes.none { currentRouteStates[it] == RouteSelectionState.ENCRYPTED }) {
+                                listOf(Route.SIM)
+                            } else {
+                                emptyList()
+                            }
+                        }
+                    val encryptedRoutes = allRoutes.filter { currentRouteStates[it] == RouteSelectionState.ENCRYPTED }
+                    val selectedOpts = buildList {
+                        chosenInsts.forEach { inst ->
+                            val courses = viewModel.institutionCourses[inst] ?: emptyList()
+                            courses.forEach { course ->
+                                val discs = viewModel.getDisciplinesForCourse(inst, course)
+                                discs.forEach { disc ->
+                                    val sched = viewModel.getSchedule(inst, course, disc)
+                                    val opt = DiscOption(inst, course, disc, sched)
+                                    if (selectedDisciplinesMap[opt.optionKey] == true) {
+                                        add(opt)
+                                    }
+                                }
+                            }
+                        }
+                    }.distinctBy { "${it.inst}::${it.disc}" }
+                    val selectedDistinctDiscs = selectedOpts.map { it.disc }.distinct()
+                    val isTwoSeparateDiscMessages = selectedDistinctDiscs.size == 2 && messageTextInputSecond.isNotBlank()
+                    val targetClientsById = viewModel.clients.associateBy { it.id }
+
+                    if (selectedOpts.isNotEmpty()) {
+                        selectedOpts.forEach { opt ->
+                            val optTargetIds = targetIds.filter { cid ->
+                                val c = targetClientsById[cid] ?: return@filter false
+                                c.institutions.contains(opt.inst) && c.disciplines.contains(opt.disc)
+                            }.ifEmpty { targetIds }
+
+                            val useSecondMsg = isTwoSeparateDiscMessages && opt.disc == selectedDistinctDiscs[1]
+                            val msgText = if (useSecondMsg) messageTextInputSecond else messageTextInput
+                            val msgTimestamp = if (useSecondMsg && twoDiscSendMode == 1) {
+                                timestamp + (delayMinutesInput.toLongOrNull() ?: 10L).coerceIn(1L, 30L) * 60000L
+                            } else {
+                                timestamp
+                            }
+                            val optBatchId = UUID.randomUUID().toString()
+                            if (plainRoutes.isNotEmpty()) {
+                                viewModel.createScheduledMessage(
+                                    clientIds = optTargetIds,
+                                    text = msgText,
+                                    scheduledTimestamp = msgTimestamp,
+                                    institutions = listOf(opt.inst),
+                                    discipline = opt.disc,
+                                    forceNow = false,
+                                    routes = plainRoutes,
+                                    encrypt = false,
+                                    batchId = optBatchId
+                                )
+                            }
+                            if (encryptedRoutes.isNotEmpty()) {
+                                viewModel.createScheduledMessage(
+                                    clientIds = optTargetIds,
+                                    text = msgText,
+                                    scheduledTimestamp = msgTimestamp,
+                                    institutions = listOf(opt.inst),
+                                    discipline = opt.disc,
+                                    forceNow = false,
+                                    routes = encryptedRoutes,
+                                    encrypt = true,
+                                    batchId = optBatchId
+                                )
+                            }
+                        }
+                    } else {
+                        val sharedBatchId = UUID.randomUUID().toString()
+                        val discStr = pendingDisciplinesText
+                        if (plainRoutes.isNotEmpty()) {
+                            viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false, plainRoutes, false, batchId = sharedBatchId)
+                        }
+                        if (encryptedRoutes.isNotEmpty()) {
+                            viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false, encryptedRoutes, true, batchId = sharedBatchId)
+                        }
                     }
 
                     showSendConfirmation = false
@@ -1748,6 +2250,250 @@ fun MessagesScreen(
         )
     }
 
+    // Full-screen Sent Batch Details Dialog with Delivery Status Table
+    viewBatchDialog?.let { batchSnapshot ->
+        val clientsById = remember(viewModel.clients) { viewModel.clients.associateBy { it.id } }
+        val liveBatch = remember(viewModel.messages, clientsById, batchSnapshot.id) {
+            SentMessageBatchHelper.groupMessages(
+                viewModel.messages.filter {
+                    val key = it.batchId?.takeIf { b -> b.isNotBlank() } ?: "single_${it.id}"
+                    key == batchSnapshot.id
+                },
+                clientsById
+            ).firstOrNull() ?: batchSnapshot
+        }
+        val discLabel = liveBatch.disciplines.joinToString(", ").ifBlank { "Geral" }
+        val instLabel = liveBatch.institutions.joinToString(", ").ifBlank { "Geral" }
+        val routesLabel = liveBatch.routes.joinToString(", ") { routeLabels[it] ?: it.name }
+        val formattedDate = sdf.format(Date(liveBatch.timestamp))
+        val uniqueTexts = liveBatch.messages.map { it.text }.distinct()
+        val pendingCount = liveBatch.messages.count { !it.delivered }
+        val progressFraction = if (liveBatch.totalCount == 0) 0f else liveBatch.deliveredCount.toFloat() / liveBatch.totalCount.toFloat()
+
+        Dialog(
+            onDismissRequest = { viewBatchDialog = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Scaffold(
+                    topBar = {
+                        TopAppBar(
+                            title = { Text("Detalhes do Envio", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
+                            navigationIcon = {
+                                IconButton(onClick = { viewBatchDialog = null }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Fechar")
+                                }
+                            }
+                        )
+                    }
+                ) { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Summary card
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Disciplina: $discLabel", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                                Text("Instituição: $instLabel", fontSize = 12.sp)
+                                Text("Data/Hora: $formattedDate", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Rotas usadas: $routesLabel", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Estado de entrega: ${liveBatch.deliveryPercent}% (${liveBatch.deliveredCount}/${liveBatch.totalCount} entregue(s))",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (liveBatch.deliveryPercent == 100) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+                                )
+                                LinearProgressIndicator(
+                                    progress = { progressFraction },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                                    color = if (liveBatch.deliveryPercent == 100) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary
+                                )
+                                if (pendingCount > 0 && viewModel.isOperatorMode) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            viewModel.resendUndeliveredMessages(encryptedOnly = false)
+                                        },
+                                        enabled = !viewModel.isResendingUndeliveredEncrypted,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            if (viewModel.isResendingUndeliveredEncrypted) "A reenviar pendentes..."
+                                            else "Reenviar Pendentes ($pendingCount neste lote)"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Message contents
+                        Text("Conteúdo da(s) Mensagem(ns)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        uniqueTexts.forEachIndexed { idx, content ->
+                            val msgDiscs = liveBatch.messages
+                                .filter { it.text == content }
+                                .flatMap { m -> m.disciplines.ifEmpty { clientsById[m.clientId]?.disciplines.orEmpty() } }
+                                .distinct()
+                                .joinToString(", ")
+                                .ifBlank { "Geral" }
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = if (uniqueTexts.size > 1) "Mensagem ${idx + 1} • $msgDiscs" else "Disciplina(s): $msgDiscs",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(content, fontSize = 13.sp)
+                                }
+                            }
+                        }
+
+                        // Delivery status table (translucent fixed Nome overlay + columns scrolling underneath)
+                        Text("Estado de entrega", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        val tableScrollState = rememberScrollState()
+                        val headerBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                        val frozenHeaderBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                        val frozenSurfaceEven = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                        val frozenSurfaceOdd = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                        val rowHeight = 36.dp
+                        val frozenWidth = 140.dp
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MattaattaColors.CardBorder),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .padding(10.dp)
+                            ) {
+                                // Bottom layer: scrollable columns gliding underneath Nome
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(tableScrollState)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .height(rowHeight)
+                                            .background(headerBg)
+                                            .padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Spacer(modifier = Modifier.width(frozenWidth))
+                                        Text("Disciplina", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(130.dp))
+                                        Text("Rota", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(110.dp))
+                                        Text("Estado", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(110.dp))
+                                    }
+                                    HorizontalDivider()
+                                    liveBatch.messages.forEachIndexed { rowIdx, msg ->
+                                        val discText = msg.disciplines
+                                            .joinToString(", ")
+                                            .ifBlank { "Geral" }
+                                        val routeText = routeLabels[msg.route] ?: msg.route.name
+                                        val statusText = if (msg.delivered) "✅ Entregue" else "⏳ Pendente"
+                                        val bgColor = if (rowIdx % 2 == 0) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                        Row(
+                                            modifier = Modifier
+                                                .height(rowHeight)
+                                                .background(bgColor)
+                                                .padding(horizontal = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Spacer(modifier = Modifier.width(frozenWidth))
+                                            Text(discText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(130.dp))
+                                            Text(routeText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(110.dp))
+                                            Text(
+                                                statusText,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (msg.delivered) MattaattaColors.Success else MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.width(110.dp)
+                                            )
+                                        }
+                                        HorizontalDivider()
+                                    }
+                                }
+
+                                // Top layer: subtly translucent fixed Nome column (85% opacity)
+                                Row(modifier = Modifier.fillMaxHeight()) {
+                                    Column(modifier = Modifier.width(frozenWidth)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(rowHeight)
+                                                .background(frozenHeaderBg)
+                                                .padding(horizontal = 6.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Text("Nome", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                                        }
+                                        HorizontalDivider()
+                                        liveBatch.messages.forEachIndexed { rowIdx, msg ->
+                                            val client = clientsById[msg.clientId]
+                                            val clientName = client?.name ?: "Cliente #${msg.clientId}"
+                                            val bgColor = if (rowIdx % 2 == 0) frozenSurfaceEven else frozenSurfaceOdd
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(rowHeight)
+                                                    .background(bgColor)
+                                                    .padding(horizontal = 6.dp),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                Text(
+                                                    clientName,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            HorizontalDivider()
+                                        }
+                                    }
+
+                                    VerticalDivider(
+                                        modifier = Modifier.fillMaxHeight(),
+                                        thickness = 1.dp,
+                                        color = MattaattaColors.CardBorder.copy(alpha = 0.85f)
+                                    )
+
+                                    if (tableScrollState.value > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(10.dp)
+                                                .fillMaxHeight()
+                                                .background(
+                                                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                                        colors = listOf(
+                                                            Color.Black.copy(alpha = 0.16f),
+                                                            Color.Transparent
+                                                        )
+                                                    )
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // View Sent Message Dialog
     viewMessageDialog?.let { msg ->
         val client = viewModel.clients.find { it.id == msg.clientId }
@@ -1809,8 +2555,8 @@ fun MessagesScreen(
     }
 
     // Resend Selected Sent / Pending Messages Dialog
-    if (showResendDialog && (pagerState.currentPage == 1 || pagerState.currentPage == 3)) {
-        val targetIds = if (pagerState.currentPage == 3) selectedPendingIds else selectedMessageIds
+    if (showResendDialog && (pagerState.currentPage == 0 || pagerState.currentPage == 1)) {
+        val targetIds = if (pagerState.currentPage == 1) selectedPendingIds else selectedMessageIds
         val selectedMessages = viewModel.messages.filter { it.id in targetIds }
         if (selectedMessages.isNotEmpty()) {
             ResendMessagesDialog(
@@ -1833,10 +2579,10 @@ fun MessagesScreen(
     if (showBulkDeleteConfirm && activeSelectedIds.isNotEmpty()) {
         val count = activeSelectedIds.size
         val confirmText = when (pagerState.currentPage) {
-            0 -> "Deseja realmente apagar $count rascunho(s) de mensagem selecionado(s)?"
-            1 -> "Deseja realmente apagar $count mensagem(ns) enviada(s) selecionada(s)?"
-            2 -> "Deseja realmente cancelar e apagar $count mensagem(ns) agendada(s) selecionada(s)?"
-            else -> "Deseja realmente apagar $count mensagem(ns) pendente(s) selecionada(s)?"
+            0 -> "Deseja realmente apagar $count mensagem(ns) enviada(s) selecionada(s)?"
+            1 -> "Deseja realmente apagar $count mensagem(ns) pendente(s) selecionada(s)?"
+            2 -> "Deseja realmente apagar $count rascunho(s) de mensagem selecionado(s)?"
+            else -> "Deseja realmente cancelar e apagar $count mensagem(ns) agendada(s) selecionada(s)?"
         }
         AlertDialog(
             onDismissRequest = { showBulkDeleteConfirm = false },
@@ -1847,8 +2593,8 @@ fun MessagesScreen(
                     onClick = {
                         val idsToDelete = activeSelectedIds
                         when (pagerState.currentPage) {
-                            0 -> viewModel.removeMessageDrafts(idsToDelete)
-                            1, 3 -> viewModel.deleteMessages(idsToDelete)
+                            0, 1 -> viewModel.deleteMessages(idsToDelete)
+                            2 -> viewModel.removeMessageDrafts(idsToDelete)
                             else -> viewModel.deleteScheduledMessages(idsToDelete)
                         }
                         clearSelection()
@@ -1884,25 +2630,37 @@ private fun ResendMessagesDialog(
     var configMode by remember { mutableStateOf(0) }
 
     // Global config state
-    val globalRoutes = remember {
-        mutableStateMapOf<Route, Boolean>().apply {
-            allRoutes.forEach { r -> this[r] = (r == Route.SIM) }
+    val globalRouteStates = remember {
+        mutableStateMapOf<Route, RouteSelectionState>().apply {
+            val saved = viewModel.lastRouteStates
+            val hasAny = allRoutes.any { (saved[it] ?: RouteSelectionState.NONE) != RouteSelectionState.NONE }
+            allRoutes.forEach { r ->
+                this[r] = if (hasAny) {
+                    saved[r] ?: RouteSelectionState.NONE
+                } else {
+                    if (r == Route.SIM) RouteSelectionState.PLAIN else RouteSelectionState.NONE
+                }
+            }
         }
     }
     // "__ALL__" = todos os números, "__FIRST__" = primeiro número, ou um número específico (quando singleClient != null)
     var globalPhoneMode by remember { mutableStateOf("__ALL__") }
-    var globalEncrypt by remember { mutableStateOf(viewModel.lastEncryptEnabled) }
 
     // Per-message config state
-    val perMsgRoutes = remember(messages) {
-        mutableStateMapOf<String, Map<Route, Boolean>>().apply {
+    val perMsgRouteStates = remember(messages) {
+        mutableStateMapOf<String, Map<Route, RouteSelectionState>>().apply {
             messages.forEach { msg ->
                 val initialRoute = when (msg.route) {
                     Route.DIRECT_ENCRYPTED, Route.APP_DIRETO -> Route.APP_DIRETO
                     Route.TWILIO -> Route.TWILIO
                     else -> Route.SIM
                 }
-                this[msg.id] = allRoutes.associateWith { it == initialRoute }
+                val initialState = if (msg.route == Route.DIRECT_ENCRYPTED || viewModel.isEncryptedMessagePayload(msg.text)) {
+                    RouteSelectionState.ENCRYPTED
+                } else {
+                    RouteSelectionState.PLAIN
+                }
+                this[msg.id] = allRoutes.associateWith { if (it == initialRoute) initialState else RouteSelectionState.NONE }
             }
         }
     }
@@ -1914,55 +2672,95 @@ private fun ResendMessagesDialog(
             }
         }
     }
-    val perMsgEncrypt = remember(messages) {
-        mutableStateMapOf<String, Boolean>().apply {
-            messages.forEach { msg ->
-                this[msg.id] = false
-            }
-        }
-    }
 
     fun buildRequests(): List<ResendMessageRequest> {
-        return messages.map { msg ->
+        return messages.flatMap { msg ->
             val client = clientsById[msg.clientId]
             if (configMode == 0) {
-                val chosenRoutes = allRoutes.filter { globalRoutes[it] == true }
+                val plainRoutes = allRoutes.filter { globalRouteStates[it] == RouteSelectionState.PLAIN }
+                val encryptedRoutes = allRoutes.filter { globalRouteStates[it] == RouteSelectionState.ENCRYPTED }
                 val sendAll = globalPhoneMode == "__ALL__"
                 val targetPhones = when (globalPhoneMode) {
                     "__ALL__" -> emptyList()
                     "__FIRST__" -> listOfNotNull(client?.phones?.firstOrNull()?.number)
                     else -> listOf(globalPhoneMode)
                 }
-                ResendMessageRequest(
-                    originalMessageId = msg.id,
-                    clientId = msg.clientId,
-                    text = msg.text,
-                    routes = chosenRoutes,
-                    targetPhones = targetPhones,
-                    sendToAllPhones = sendAll,
-                    encrypt = globalEncrypt
-                )
+                buildList {
+                    if (plainRoutes.isNotEmpty()) {
+                        add(
+                            ResendMessageRequest(
+                                originalMessageId = msg.id,
+                                clientId = msg.clientId,
+                                text = msg.text,
+                                routes = plainRoutes,
+                                targetPhones = targetPhones,
+                                sendToAllPhones = sendAll,
+                                encrypt = false
+                            )
+                        )
+                    }
+                    if (encryptedRoutes.isNotEmpty()) {
+                        add(
+                            ResendMessageRequest(
+                                originalMessageId = msg.id,
+                                clientId = msg.clientId,
+                                text = msg.text,
+                                routes = encryptedRoutes,
+                                targetPhones = targetPhones,
+                                sendToAllPhones = sendAll,
+                                encrypt = true
+                            )
+                        )
+                    }
+                }
             } else {
-                val routeMap = perMsgRoutes[msg.id].orEmpty()
-                val chosenRoutes = allRoutes.filter { routeMap[it] == true }
+                val routeMap = perMsgRouteStates[msg.id].orEmpty()
+                val plainRoutes = allRoutes.filter { routeMap[it] == RouteSelectionState.PLAIN }
+                val encryptedRoutes = allRoutes.filter { routeMap[it] == RouteSelectionState.ENCRYPTED }
                 val phoneMode = perMsgPhoneMode[msg.id] ?: "__ALL__"
                 val sendAll = phoneMode == "__ALL__"
                 val targetPhones = if (sendAll) emptyList() else listOf(phoneMode)
-                ResendMessageRequest(
-                    originalMessageId = msg.id,
-                    clientId = msg.clientId,
-                    text = msg.text,
-                    routes = chosenRoutes,
-                    targetPhones = targetPhones,
-                    sendToAllPhones = sendAll,
-                    encrypt = perMsgEncrypt[msg.id] == true
-                )
+                buildList {
+                    if (plainRoutes.isNotEmpty()) {
+                        add(
+                            ResendMessageRequest(
+                                originalMessageId = msg.id,
+                                clientId = msg.clientId,
+                                text = msg.text,
+                                routes = plainRoutes,
+                                targetPhones = targetPhones,
+                                sendToAllPhones = sendAll,
+                                encrypt = false
+                            )
+                        )
+                    }
+                    if (encryptedRoutes.isNotEmpty()) {
+                        add(
+                            ResendMessageRequest(
+                                originalMessageId = msg.id,
+                                clientId = msg.clientId,
+                                text = msg.text,
+                                routes = encryptedRoutes,
+                                targetPhones = targetPhones,
+                                sendToAllPhones = sendAll,
+                                encrypt = true
+                            )
+                        )
+                    }
+                }
             }
         }
     }
 
     val currentRequests = buildRequests()
-    val hasValidRouteSelection = currentRequests.all { it.routes.isNotEmpty() }
+    val hasValidRouteSelection = if (configMode == 0) {
+        allRoutes.any { (globalRouteStates[it] ?: RouteSelectionState.NONE) != RouteSelectionState.NONE }
+    } else {
+        messages.all { msg ->
+            val routeMap = perMsgRouteStates[msg.id].orEmpty()
+            allRoutes.any { (routeMap[it] ?: RouteSelectionState.NONE) != RouteSelectionState.NONE }
+        }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -2022,11 +2820,11 @@ private fun ResendMessagesDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             allRoutes.forEach { route ->
-                                val isChecked = globalRoutes[route] == true
-                                FilterChip(
-                                    selected = isChecked,
-                                    onClick = { globalRoutes[route] = !isChecked },
-                                    label = { Text(routeLabels[route] ?: route.name, fontSize = 11.sp, maxLines = 1) }
+                                val state = globalRouteStates[route] ?: RouteSelectionState.NONE
+                                RouteChipWithLockBadge(
+                                    label = routeLabels[route] ?: route.name,
+                                    state = state,
+                                    onClick = { globalRouteStates[route] = state.next() }
                                 )
                             }
                         }
@@ -2082,33 +2880,12 @@ private fun ResendMessagesDialog(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { globalEncrypt = !globalEncrypt }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                EncryptionPadlockIcon(locked = globalEncrypt, modifier = Modifier.size(22.dp))
-                                Text(
-                                    text = if (globalEncrypt) "Enviar encriptada" else "Enviar não encriptada",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            Switch(
-                                checked = globalEncrypt,
-                                onCheckedChange = { globalEncrypt = it }
-                            )
-                        }
-
                         // Inline warnings summary
-                        val chosenRoutes = allRoutes.filter { globalRoutes[it] == true }
+                        val chosenRoutes = allRoutes.filter { (globalRouteStates[it] ?: RouteSelectionState.NONE) != RouteSelectionState.NONE }
+                        val hasGlobalEncrypted = allRoutes.any { globalRouteStates[it] == RouteSelectionState.ENCRYPTED }
                         val unlinkedCount = messages.count { msg ->
                             val c = clientsById[msg.clientId]
-                            (globalEncrypt || Route.APP_DIRETO in chosenRoutes) && c?.link == null
+                            (hasGlobalEncrypted || Route.APP_DIRETO in chosenRoutes) && c?.link == null
                         }
                         val noPhoneCount = messages.count { msg ->
                             val c = clientsById[msg.clientId]
@@ -2152,10 +2929,10 @@ private fun ResendMessagesDialog(
                         messages.forEach { msg ->
                             val client = clientsById[msg.clientId]
                             val clientName = client?.name ?: "Cliente #${msg.clientId}"
-                            val routeMap = perMsgRoutes[msg.id].orEmpty()
-                            val chosenRoutes = allRoutes.filter { routeMap[it] == true }
+                            val routeMap = perMsgRouteStates[msg.id].orEmpty()
+                            val chosenRoutes = allRoutes.filter { (routeMap[it] ?: RouteSelectionState.NONE) != RouteSelectionState.NONE }
                             val phoneMode = perMsgPhoneMode[msg.id] ?: "__ALL__"
-                            val isEnc = perMsgEncrypt[msg.id] == true
+                            val isEnc = allRoutes.any { routeMap[it] == RouteSelectionState.ENCRYPTED }
                             val phones = client?.phones.orEmpty()
                             val undecryptable = viewModel.isEncryptedMessagePayload(msg.text) &&
                                 viewModel.resolvePlainTextForResend(msg.text, client?.link?.key) == null
@@ -2183,13 +2960,14 @@ private fun ResendMessagesDialog(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         allRoutes.forEach { route ->
-                                            val isChecked = routeMap[route] == true
-                                            FilterChip(
-                                                selected = isChecked,
+                                            val state = routeMap[route] ?: RouteSelectionState.NONE
+                                            RouteChipWithLockBadge(
+                                                label = routeLabels[route] ?: route.name,
+                                                state = state,
                                                 onClick = {
-                                                    perMsgRoutes[msg.id] = routeMap + (route to !isChecked)
+                                                    perMsgRouteStates[msg.id] = routeMap + (route to state.next())
                                                 },
-                                                label = { Text(routeLabels[route] ?: route.name, fontSize = 10.sp, maxLines = 1) }
+                                                fontSize = 10.sp
                                             )
                                         }
                                     }
@@ -2200,7 +2978,6 @@ private fun ResendMessagesDialog(
                                             .fillMaxWidth()
                                             .clickable {
                                                 perMsgPhoneMode[msg.id] = "__ALL__"
-                                                perMsgEncrypt[msg.id] = false
                                             },
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -2208,7 +2985,6 @@ private fun ResendMessagesDialog(
                                             selected = phoneMode == "__ALL__",
                                             onClick = {
                                                 perMsgPhoneMode[msg.id] = "__ALL__"
-                                                perMsgEncrypt[msg.id] = false
                                             },
                                             modifier = Modifier.size(28.dp)
                                         )
@@ -2231,26 +3007,6 @@ private fun ResendMessagesDialog(
                                                 fontSize = 11.sp
                                             )
                                         }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { perMsgEncrypt[msg.id] = !isEnc },
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            EncryptionPadlockIcon(locked = isEnc, modifier = Modifier.size(18.dp))
-                                            Text(
-                                                text = if (isEnc) "Encriptada" else "Não encriptada",
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                        Switch(
-                                            checked = isEnc,
-                                            onCheckedChange = { perMsgEncrypt[msg.id] = it }
-                                        )
                                     }
 
                                     if ((isEnc || Route.APP_DIRETO in chosenRoutes) && client?.link == null) {
@@ -2292,7 +3048,9 @@ private fun ResendMessagesDialog(
                     Button(
                         onClick = {
                             if (configMode == 0) {
-                                viewModel.updateLastEncryptEnabled(globalEncrypt)
+                                viewModel.updateLastRouteStates(
+                                    allRoutes.associateWith { globalRouteStates[it] ?: RouteSelectionState.NONE }
+                                )
                             }
                             onConfirm(currentRequests)
                         },
@@ -2306,10 +3064,134 @@ private fun ResendMessagesDialog(
     }
 }
 
+private fun clientInitials(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    return when {
+        parts.isEmpty() -> "?"
+        parts.size == 1 -> parts[0].take(2).uppercase(Locale.getDefault())
+        else -> "${parts.first().first()}${parts.last().first()}".uppercase(Locale.getDefault())
+    }
+}
+
+@Composable
+private fun EmptyStateView(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            modifier = Modifier.size(56.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = subtitle,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+fun RouteChipWithLockBadge(
+    label: String,
+    state: RouteSelectionState,
+    onClick: () -> Unit,
+    fontSize: TextUnit = 11.sp
+) {
+    val isSelected = state != RouteSelectionState.NONE
+    val isEncrypted = state == RouteSelectionState.ENCRYPTED
+    Box(
+        modifier = Modifier
+            .padding(top = 6.dp, end = 10.dp)
+            .semantics {
+                contentDescription = when (state) {
+                    RouteSelectionState.NONE -> "$label: desativada"
+                    RouteSelectionState.PLAIN -> "$label: selecionada sem encriptação"
+                    RouteSelectionState.ENCRYPTED -> "$label: selecionada e encriptada"
+                }
+            }
+    ) {
+        FilterChip(
+            selected = isSelected,
+            onClick = onClick,
+            border = BorderStroke(
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outline
+                }
+            ),
+            label = {
+                Text(
+                    text = label,
+                    fontSize = fontSize,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1
+                )
+            }
+        )
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 8.dp, y = (-2).dp)
+                    .size(22.dp)
+                    .background(MaterialTheme.colorScheme.surface, CircleShape)
+                    .border(
+                        width = 1.dp,
+                        color = if (isEncrypted) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                EncryptionPadlockIcon(
+                    locked = isEncrypted,
+                    unlockedColor = MaterialTheme.colorScheme.onSurface,
+                    shackleStrokeFraction = 0.115f,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun EncryptionPadlockIcon(
     locked: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    unlockedColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    shackleStrokeFraction: Float = 0.085f
 ) {
     val openProgress by animateFloatAsState(
         targetValue = if (locked) 0f else 1f,
@@ -2320,7 +3202,7 @@ private fun EncryptionPadlockIcon(
         targetValue = if (locked) {
             MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            unlockedColor
         },
         animationSpec = tween(durationMillis = 220),
         label = "padlockTintColor"
@@ -2339,7 +3221,7 @@ private fun EncryptionPadlockIcon(
         val bodyCenterX = bodyLeft + bodyWidth / 2f
 
         val shackleRadius = w * 0.135f
-        val shackleStroke = w * 0.085f
+        val shackleStroke = w * shackleStrokeFraction
         val leftLegX = bodyCenterX - shackleRadius
         val rightLegX = bodyCenterX + shackleRadius
         val archCenterY = h * 0.30f

@@ -8,7 +8,9 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -20,12 +22,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.CompositionLocalProvider
+import com.mattaatta.ui.theme.MattaattaColors
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -721,63 +732,229 @@ fun ReportsScreen(
                         ) {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MattaattaColors.CardBorder),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Resumo Financeiro", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                    Text(
-                                        text = "Total a Receber$dueYearTag: ${String.format(Locale.getDefault(), "%.2f MT", totalDue)}",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                                        modifier = Modifier.clickable { selectedYearBreakdownMetric = "DUE" }
-                                    )
-                                    Text(
-                                        text = "Total Pago$paidYearTag: ${String.format(Locale.getDefault(), "%.2f MT", totalPaid)}",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                                        modifier = Modifier.clickable { selectedYearBreakdownMetric = "PAID" }
-                                    )
-                                    Text(
-                                        text = "Total por Pagar (Dívida)$outstandingYearTag: ${String.format(Locale.getDefault(), "%.2f MT", totalOutstanding)}",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                                        modifier = Modifier.clickable { selectedYearBreakdownMetric = "OUTSTANDING" }
-                                    )
-                                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                                    Text("Total de Clientes: ${clients.size}")
-                                    Text(
-                                        text = "Clientes Ativos: ${activeClients.size}",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Clientes Inativos: ${inactiveClients.size}",
-                                        color = if (inactiveClients.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Icon(
+                                                imageVector = Icons.Default.AccountBalanceWallet,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text("Resumo Financeiro", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant
+                                        ) {
+                                            Text(
+                                                text = "${clients.size} clientes",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+
+                                    // KPI tiles (clique abre o diálogo de olhos por ano)
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { selectedYearBreakdownMetric = "DUE" },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column {
+                                                    Text(
+                                                        text = "Total a Receber$dueYearTag",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        text = String.format(Locale.getDefault(), "%.2f MT", totalDue),
+                                                        fontSize = 17.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.secondary,
+                                                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.Default.Visibility,
+                                                    contentDescription = "Escolher anos",
+                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clickable { selectedYearBreakdownMetric = "PAID" },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                                            ) {
+                                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "Total Pago$paidYearTag",
+                                                            fontSize = 11.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        Icon(
+                                                            imageVector = Icons.Default.Visibility,
+                                                            contentDescription = "Escolher anos",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = String.format(Locale.getDefault(), "%.2f MT", totalPaid),
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clickable { selectedYearBreakdownMetric = "OUTSTANDING" },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.38f))
+                                            ) {
+                                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "Por Pagar$outstandingYearTag",
+                                                            fontSize = 11.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        Icon(
+                                                            imageVector = Icons.Default.Visibility,
+                                                            contentDescription = "Escolher anos",
+                                                            tint = MaterialTheme.colorScheme.tertiary,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = String.format(Locale.getDefault(), "%.2f MT", totalOutstanding),
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.tertiary,
+                                                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Pílulas clicáveis para Ativos / Inativos
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        OutlinedButton(
-                                            onClick = { showActiveClientsDialog = true },
-                                            modifier = Modifier.weight(1f),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { showActiveClientsDialog = true },
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                                         ) {
-                                            Text("Ver Ativos (${activeClients.size})", fontSize = 11.sp, maxLines = 1)
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Ativos · ${activeClients.size}",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
-                                        OutlinedButton(
-                                            onClick = { showInactiveClientsDialog = true },
-                                            modifier = Modifier.weight(1f),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                "Ver Inativos (${inactiveClients.size})",
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                color = if (inactiveClients.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                        val hasInactive = inactiveClients.isNotEmpty()
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { showInactiveClientsDialog = true },
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = if (hasInactive) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (hasInactive) MaterialTheme.colorScheme.error.copy(alpha = 0.45f) else MattaattaColors.CardBorder
                                             )
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Cancel,
+                                                    contentDescription = null,
+                                                    tint = if (hasInactive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Inativos · ${inactiveClients.size}",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (hasInactive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -785,13 +962,55 @@ fun ReportsScreen(
 
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MattaattaColors.CardBorder),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Estatísticas de Mensagens", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                    Text("Total de Mensagens: ${messages.size}")
-                                    Text("Enviadas via SIM (Criptografadas / App Direto): $simMessagesCount")
-                                    Text("Enviadas via Gateways (Twilio/Vonage/etc.): $gatewayMessagesCount")
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(
+                                            imageVector = Icons.Default.Forum,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text("Estatísticas de Mensagens", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(
+                                            Triple("Total", messages.size.toString(), MaterialTheme.colorScheme.onSurface),
+                                            Triple("App / E2EE", simMessagesCount.toString(), MaterialTheme.colorScheme.primary),
+                                            Triple("SMS / Gateway", gatewayMessagesCount.toString(), MaterialTheme.colorScheme.secondary)
+                                        ).forEach { (label, value, color) ->
+                                            Surface(
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Text(
+                                                        text = value,
+                                                        fontSize = 18.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = color,
+                                                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                                                    )
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 10.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -843,7 +1062,9 @@ fun ReportsScreen(
                                     items(disciplinesReport, key = { it.discipline }) { item ->
                                         Card(
                                             modifier = Modifier.fillMaxWidth(),
-                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                            shape = RoundedCornerShape(14.dp),
+                                            border = BorderStroke(1.dp, MattaattaColors.CardBorder),
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(12.dp),
@@ -853,8 +1074,15 @@ fun ReportsScreen(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.MenuBook,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
                                                     Text(
-                                                        text = "📖 ${item.discipline} ",
+                                                        text = "${item.discipline} ",
                                                         fontWeight = FontWeight.Bold,
                                                         fontSize = 14.sp
                                                     )
@@ -875,15 +1103,31 @@ fun ReportsScreen(
                                                 val showEntryCount = item.entries.size > 1
                                                 item.entries.forEach { entry ->
                                                     Row(
-                                                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                                                        modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.CalendarToday,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
                                                         Text(
-                                                            text = if (showEntryCount) {
-                                                                "📅 ${entry.dateTime} • 🏛️ ${entry.institution} "
-                                                            } else {
-                                                                "📅 ${entry.dateTime} • 🏛️ ${entry.institution}"
-                                                            },
+                                                            text = entry.dateTime,
+                                                            fontSize = 12.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        Text(" • ", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        Icon(
+                                                            imageVector = Icons.Default.AccountBalance,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text(
+                                                            text = if (showEntryCount) "${entry.institution} " else entry.institution,
                                                             fontSize = 12.sp,
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                             modifier = Modifier.weight(1f, fill = false)
@@ -1086,9 +1330,15 @@ fun ClientSelfReportView(viewModel: MainViewModel) {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("📊 Meu Relatório Pessoal", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text("Meu Relatório Pessoal", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    }
                     Text("Cliente: ${currentClient.name}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text("Ano/Curso: ${currentClient.year}", fontSize = 12.sp)
+                    val dynamicYear = com.mattaatta.model.computeAcademicYearLabel(
+                        viewModel.getClientExamDate(currentClient) ?: currentClient.examDate
+                    )
+                    Text("Ano/Curso: $dynamicYear", fontSize = 12.sp)
                 }
             }
 
@@ -1096,7 +1346,10 @@ fun ClientSelfReportView(viewModel: MainViewModel) {
             if (!viewModel.hideFinancialInfoInClientApp) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("💰 Resumo Financeiro", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Text("Resumo Financeiro", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                        }
                         val formatVal: (Double) -> String = { valVal ->
                             if (viewModel.maskFinancialInfo) "*,** MT" else "${String.format(Locale.getDefault(), "%.2f", valVal)} MT"
                         }
@@ -1119,12 +1372,98 @@ fun ClientSelfReportView(viewModel: MainViewModel) {
             // Enrolled Disciplines
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("📚 Minhas Disciplinas & Exames", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
-                    if (currentClient.disciplines.isEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Text("Minhas Disciplinas & Exames", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    val discEntries = remember(currentClient, viewModel.institutionCourses, viewModel.institutionCourseDisciplines, viewModel.disciplineSchedules) {
+                        val pairs = mutableListOf<Triple<String, String, String>>()
+                        for (key in currentClient.courseKeys) {
+                            val inst = key.substringBefore("::", "").trim()
+                            val course = key.substringAfter("::", "").trim()
+                            if (inst.isEmpty() || course.isEmpty()) continue
+                            val discs = currentClient.disciplinesForCourse(inst, course, viewModel.institutionCourseDisciplines)
+                                .ifEmpty { viewModel.getDisciplinesForCourse(inst, course) }
+                            for (d in discs) {
+                                if (d.isNotBlank()) pairs.add(Triple(inst, course, d))
+                            }
+                        }
+                        if (pairs.isEmpty()) {
+                            val insts = if (currentClient.institutions.isNotEmpty()) currentClient.institutions else listOf("Sem Instituição")
+                            for (inst in insts) {
+                                val coursesForInst = currentClient.coursesForInstitution(inst, viewModel.institutionCourses)
+                                if (coursesForInst.isNotEmpty()) {
+                                    for (course in coursesForInst) {
+                                        val discs = currentClient.disciplinesForCourse(inst, course, viewModel.institutionCourseDisciplines)
+                                            .ifEmpty { viewModel.getDisciplinesForCourse(inst, course) }
+                                        for (d in discs) {
+                                            if (d.isNotBlank()) pairs.add(Triple(inst, course, d))
+                                        }
+                                    }
+                                } else {
+                                    for (d in currentClient.disciplines) {
+                                        if (d.isNotBlank()) pairs.add(Triple(inst, "", d))
+                                    }
+                                }
+                            }
+                        }
+                        pairs.groupBy { it.third }.map { (disc, list) ->
+                            val details = list.map { (inst, course, d) ->
+                                val schedule = if (course.isNotBlank()) {
+                                    viewModel.getSchedule(inst, course, d)
+                                } else {
+                                    viewModel.disciplineSchedules[d] ?: "—"
+                                }
+                                schedule to inst
+                            }.distinct()
+                            disc to details
+                        }
+                    }
+                    if (discEntries.isEmpty() && currentClient.disciplines.isEmpty()) {
                         Text("Nenhuma disciplina inscrita.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
+                    } else if (discEntries.isEmpty()) {
                         currentClient.disciplines.forEach { disc ->
                             Text("• $disc", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    } else {
+                        discEntries.forEach { (disc, details) ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("• $disc", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                details.forEach { (dateTime, inst) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CalendarToday,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = dateTime,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(" • ", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Icon(
+                                            imageVector = Icons.Default.AccountBalance,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = inst,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

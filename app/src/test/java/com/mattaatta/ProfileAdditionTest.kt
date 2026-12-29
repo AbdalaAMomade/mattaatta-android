@@ -33,10 +33,8 @@ class ProfileAdditionTest {
         amountDue = 5000.0,
         amountPaid = 2000.0,
         results = "Pendente",
-        playerHasCamera = true,
         phoneReachable = true,
         earphoneConnected = false,
-        galleryConsent = true,
         payments = listOf(PaymentInstallment("p1", 2000.0, 1000L)),
         blocked = false,
         email = ""

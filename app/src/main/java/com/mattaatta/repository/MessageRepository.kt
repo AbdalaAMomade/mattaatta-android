@@ -125,7 +125,11 @@ class MessageRepository(private val database: AppDatabase) {
             "sentByOperator" to msg.sentByOperator,
             "timestamp" to msg.timestamp,
             "route" to msg.route.name,
-            "delivered" to msg.delivered
+            "delivered" to msg.delivered,
+            "retryOfMessageId" to msg.retryOfMessageId,
+            "batchId" to msg.batchId,
+            "disciplines" to msg.disciplines,
+            "institutions" to msg.institutions
         )
 
         fun fromDocument(doc: DocumentSnapshot): Message? {
@@ -138,7 +142,25 @@ class MessageRepository(private val database: AppDatabase) {
                 val routeName = doc.getString("route") ?: Route.APP_DIRETO.name
                 val route = try { Route.valueOf(routeName) } catch (_: Exception) { Route.APP_DIRETO }
                 val delivered = doc.getBoolean("delivered") ?: false
-                Message(id, clientId, text, sentByOperator, timestamp, route, delivered)
+                val retryOfMessageId = doc.getString("retryOfMessageId")
+                val batchId = doc.getString("batchId")
+                val disciplines = (doc.get("disciplines") as? List<*>)?.filterIsInstance<String>()
+                    ?.map { it.trim() }?.filter { it.isNotBlank() }?.distinct().orEmpty()
+                val institutions = (doc.get("institutions") as? List<*>)?.filterIsInstance<String>()
+                    ?.map { it.trim() }?.filter { it.isNotBlank() }?.distinct().orEmpty()
+                Message(
+                    id = id,
+                    clientId = clientId,
+                    text = text,
+                    sentByOperator = sentByOperator,
+                    timestamp = timestamp,
+                    route = route,
+                    delivered = delivered,
+                    retryOfMessageId = retryOfMessageId,
+                    batchId = batchId,
+                    disciplines = disciplines,
+                    institutions = institutions
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to parse message document ${doc.id}", e)
                 null

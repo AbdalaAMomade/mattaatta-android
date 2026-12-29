@@ -18,6 +18,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -28,6 +30,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
@@ -50,6 +54,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.mattaatta.model.Client
 import com.mattaatta.model.PaymentInstallment
 import com.mattaatta.model.Phone
@@ -298,6 +303,7 @@ fun ClientsScreen(
     val sdf = SimpleDateFormat("dd-MM-yyyy HH:mm", Locale.getDefault())
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showAddDialog = true },
@@ -321,10 +327,10 @@ fun ClientsScreen(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(10.dp)
+                        .height(40.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, com.mattaatta.ui.theme.MattaattaColors.CardBorder)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
@@ -1272,10 +1278,8 @@ fun ClientsScreen(
                                 amountDue = finalDue,
                                 amountPaid = finalPaid,
                                 results = "Pendente",
-                                playerHasCamera = true,
                                 phoneReachable = true,
                                 earphoneConnected = false,
-                                galleryConsent = true,
                                 payments = initialPayments,
                                 email = emailInput.trim()
                             )
@@ -1362,173 +1366,302 @@ fun ClientsScreen(
         var editedAmountDueFormatted by remember { mutableStateOf(formatInputDigits(currentClient.amountDue.toLong().toString())) }
         var confirmEditAmountDueDialog by remember { mutableStateOf<Double?>(null) }
 
-        AlertDialog(
+        Dialog(
             onDismissRequest = { clientPaymentsDialog = null },
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Gerir Pagamentos - ",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = currentClient.name,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (currentClient.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        textDecoration = TextDecoration.Underline,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clickable { clientToEdit = currentClient }
-                            .padding(vertical = 2.dp)
-                    )
-                }
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState())
-                        .imePadding(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Financial summary card (Long click reveals Lápis, Tick, Cruz, Lixo)
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .combinedClickable(
-                                onClick = {},
-                                onLongClick = { longClickedSummaryCard = !longClickedSummaryCard }
-                            ),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Resumo Financeiro:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                if (longClickedSummaryCard) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        // Pencil / Edit
-                                        IconButton(
-                                            onClick = { editingAmountDueUnlocked = true },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                                        }
-                                        // Tick / Confirm
-                                        IconButton(
-                                            onClick = {
-                                                val parsed = parseInputDigits(editedAmountDueFormatted)
-                                                if (parsed > 0.0) confirmEditAmountDueDialog = parsed
-                                            },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(Icons.Default.Check, contentDescription = "Aceitar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                                        }
-                                        // Cross / Cancel
-                                        IconButton(
-                                            onClick = {
-                                                editingAmountDueUnlocked = false
-                                                editedAmountDueFormatted = formatInputDigits(currentClient.amountDue.toLong().toString())
-                                                longClickedSummaryCard = false
-                                            },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(Icons.Default.Close, contentDescription = "Cancelar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
-                                        }
-                                        // Trash / Reset
-                                        IconButton(
-                                            onClick = {
-                                                confirmEditAmountDueDialog = 0.0
-                                            },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Limpar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (editingAmountDueUnlocked) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Total a Pagar: ", fontSize = 12.sp)
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(30.dp)
-                                            .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 6.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        BasicTextField(
-                                            value = editedAmountDueFormatted,
-                                            onValueChange = { editedAmountDueFormatted = formatInputDigits(it) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Text("Total a Pagar (Contratado): ${formatCurrency(currentClient.amountDue, viewModel.maskFinancialInfo)}", fontSize = 12.sp)
-                            }
-
-                            Text("Total Pago: ${formatCurrency(currentClient.totalPaid, viewModel.maskFinancialInfo)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text("Resto (Dívida): ${formatCurrency(currentClient.outstanding(), viewModel.maskFinancialInfo)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (currentClient.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                        }
-                    }
-
-                    // Flexible scrollable history (shows first 3, rest scrollable)
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.95f)
+                    .heightIn(max = 680.dp)
+                    .imePadding(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Fixed Header
                     Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { isHistoryExpanded = !isHistoryExpanded },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp)
                     ) {
-                        Text("Histórico de Prestações Pagas (${currentClient.payments.size}):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Icon(
-                            imageVector = if (isHistoryExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Expandir/Colapsar",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    if (isHistoryExpanded) {
-                        if (currentClient.payments.isEmpty()) {
-                            Text("Nenhuma prestação paga registada.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            Box(
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Gerir Pagamentos",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = currentClient.name,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (currentClient.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                textDecoration = TextDecoration.Underline,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 110.dp)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
-                                    .padding(4.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    .clickable { clientToEdit = currentClient }
+                                    .padding(top = 4.dp, bottom = 2.dp)
+                            )
+                        }
+                        IconButton(onClick = { clientPaymentsDialog = null }) {
+                            Icon(Icons.Default.Close, contentDescription = "Fechar")
+                        }
+                    }
+                    HorizontalDivider()
+
+                    // Single smooth scrollable body
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Financial summary card (kept as-is; long click reveals Lápis, Tick, Cruz, Lixo)
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { longClickedSummaryCard = !longClickedSummaryCard }
+                                ),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Text("Resumo Financeiro:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    if (longClickedSummaryCard) {
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(start = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            IconButton(
+                                                onClick = { editingAmountDueUnlocked = true },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    val parsed = parseInputDigits(editedAmountDueFormatted)
+                                                    if (parsed > 0.0) confirmEditAmountDueDialog = parsed
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Icons.Default.Check, contentDescription = "Aceitar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    editingAmountDueUnlocked = false
+                                                    editedAmountDueFormatted = formatInputDigits(currentClient.amountDue.toLong().toString())
+                                                    longClickedSummaryCard = false
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Icons.Default.Close, contentDescription = "Cancelar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(
+                                                onClick = { confirmEditAmountDueDialog = 0.0 },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Limpar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (editingAmountDueUnlocked) {
+                                    OutlinedTextField(
+                                        value = editedAmountDueFormatted,
+                                        onValueChange = { editedAmountDueFormatted = formatInputDigits(it) },
+                                        label = { Text("Total a Pagar") },
+                                        suffix = { Text("MT") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                // KPI tiles (mesmo estilo visual do Resumo Financeiro em Relatórios)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (!editingAmountDueUnlocked) {
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                                            )
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Total a Pagar (Contratado)",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = formatCurrency(currentClient.amountDue, viewModel.maskFinancialInfo),
+                                                    fontSize = 17.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.secondary,
+                                                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                            )
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Total Pago",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = formatCurrency(currentClient.totalPaid, viewModel.maskFinancialInfo),
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+
+                                        val debtColor = if (currentClient.isPaid()) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        }
+                                        Surface(
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = debtColor.copy(alpha = 0.12f),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                debtColor.copy(alpha = 0.35f)
+                                            )
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Resto (Dívida)",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = formatCurrency(currentClient.outstanding(), viewModel.maskFinancialInfo),
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = debtColor,
+                                                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // History section (collapsible, bounded up to ~4 installments with own scroll)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isHistoryExpanded = !isHistoryExpanded },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Histórico de Prestações Pagas (${currentClient.payments.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                if (currentClient.payments.isNotEmpty()) {
+                                    Text(
+                                        text = "Prima longamente para editar/eliminar",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (isHistoryExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Expandir/Colapsar",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        if (isHistoryExpanded) {
+                            if (currentClient.payments.isEmpty()) {
+                                Text("Nenhuma prestação paga registada.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 260.dp)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                     currentClient.payments.forEachIndexed { idx, p ->
                                         val dateStr = sdf.format(Date(p.timestamp))
                                         val isLongClicked = longClickedPaymentId == p.id
                                         val isEditing = editingPaymentId == p.id
+                                        val isRefundEntry = p.amount < 0.0
 
                                         Surface(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                                                 .combinedClickable(
                                                     onClick = {},
                                                     onLongClick = {
@@ -1536,59 +1669,70 @@ fun ClientsScreen(
                                                     }
                                                 ),
                                             color = MaterialTheme.colorScheme.surface,
-                                            shape = RoundedCornerShape(4.dp)
+                                            shape = RoundedCornerShape(8.dp)
                                         ) {
-                                            Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     if (isEditing) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .height(28.dp)
-                                                                .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
-                                                                .padding(horizontal = 4.dp),
-                                                            contentAlignment = Alignment.CenterStart
+                                                        OutlinedTextField(
+                                                            value = editPaymentAmountFormatted,
+                                                            onValueChange = { editPaymentAmountFormatted = formatInputDigits(it) },
+                                                            label = { Text("Valor") },
+                                                            suffix = { Text("MT") },
+                                                            singleLine = true,
+                                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    } else {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                            modifier = Modifier.weight(1f)
                                                         ) {
-                                                            BasicTextField(
-                                                                value = editPaymentAmountFormatted,
-                                                                onValueChange = { editPaymentAmountFormatted = formatInputDigits(it) },
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                singleLine = true,
-                                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp)
+                                                            Surface(
+                                                                color = if (isRefundEntry) {
+                                                                    MaterialTheme.colorScheme.errorContainer
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.primaryContainer
+                                                                },
+                                                                shape = RoundedCornerShape(6.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = if (isRefundEntry) "Devolução" else "Pagamento",
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = if (isRefundEntry) {
+                                                                        MaterialTheme.colorScheme.onErrorContainer
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                                    },
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = "#${idx + 1}: ${formatCurrency(p.amount, viewModel.maskFinancialInfo)}",
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 12.sp,
+                                                                color = if (isRefundEntry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                                                             )
                                                         }
-                                                    } else {
-                                                        val isRefundEntry = p.amount < 0.0
-                                                        Text(
-                                                            text = if (isRefundEntry) {
-                                                                "#${idx + 1} (Devolução): ${formatCurrency(p.amount, viewModel.maskFinancialInfo)}"
-                                                            } else {
-                                                                "#${idx + 1}: ${formatCurrency(p.amount, viewModel.maskFinancialInfo)}"
-                                                            },
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 12.sp,
-                                                            color = if (isRefundEntry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                                                        )
                                                     }
 
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                                         if (isLongClicked) {
-                                                            // 1. Pencil (Edit)
                                                             IconButton(
                                                                 onClick = {
                                                                     editingPaymentId = p.id
                                                                     editPaymentAmountFormatted = formatInputDigits(p.amount.toLong().toString())
                                                                 },
-                                                                modifier = Modifier.size(24.dp)
+                                                                modifier = Modifier.size(28.dp)
                                                             ) {
-                                                                Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                                                Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                                             }
-                                                            // 2. Tick (Confirm edit)
                                                             IconButton(
                                                                 onClick = {
                                                                     val parsed = parseInputDigits(editPaymentAmountFormatted)
@@ -1596,28 +1740,24 @@ fun ClientsScreen(
                                                                         confirmEditInstallmentDialog = Pair(p.id, parsed)
                                                                     }
                                                                 },
-                                                                modifier = Modifier.size(24.dp)
+                                                                modifier = Modifier.size(28.dp)
                                                             ) {
-                                                                Icon(Icons.Default.Check, contentDescription = "Aceitar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                                                Icon(Icons.Default.Check, contentDescription = "Aceitar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                                             }
-                                                            // 3. Cross (Cancel edit)
                                                             IconButton(
                                                                 onClick = {
                                                                     editingPaymentId = null
                                                                     longClickedPaymentId = null
                                                                 },
-                                                                modifier = Modifier.size(24.dp)
+                                                                modifier = Modifier.size(28.dp)
                                                             ) {
-                                                                Icon(Icons.Default.Close, contentDescription = "Cancelar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                                                Icon(Icons.Default.Close, contentDescription = "Cancelar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                                                             }
-                                                            // 4. Trash Can (Delete installment)
                                                             IconButton(
-                                                                onClick = {
-                                                                    confirmDeleteInstallmentDialog = p
-                                                                },
-                                                                modifier = Modifier.size(24.dp)
+                                                                onClick = { confirmDeleteInstallmentDialog = p },
+                                                                modifier = Modifier.size(28.dp)
                                                             ) {
-                                                                Icon(Icons.Default.Delete, contentDescription = "Eliminar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                                                Icon(Icons.Default.Delete, contentDescription = "Eliminar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                                                             }
                                                         } else {
                                                             Text(dateStr, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1630,235 +1770,188 @@ fun ClientsScreen(
                                             }
                                         }
                                     }
+                                    }
+                                }
+                                if (currentClient.payments.size > 4) {
+                                    Text(
+                                        text = "Deslize para ver mais (${currentClient.payments.size} prestações)",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
                                 }
                             }
                         }
-                    }
 
-                    val isDeactivated = !currentClient.active
-                    val canRegisterEntry = !isDeactivated || currentClient.totalPaid > 0.001
+                        HorizontalDivider()
 
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (isDeactivated) {
-                            "Registar Devolução (diminui o Total Pago):"
-                        } else {
-                            "Registar Nova Prestação:"
-                        },
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = if (isDeactivated) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                    )
-                    if (isDeactivated && !canRegisterEntry) {
+                        val isDeactivated = !currentClient.active
+                        val canRegisterEntry = !isDeactivated || currentClient.totalPaid > 0.001
+
                         Text(
-                            text = "Cliente desativado com Total Pago 0,00 MT. Não é necessário registar nenhuma prestação.",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.error
+                            text = if (isDeactivated) {
+                                "Registar Devolução (diminui o Total Pago):"
+                            } else {
+                                "Registar Nova Prestação:"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = if (isDeactivated) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                         )
-                    }
-
-                    // Numeric input field with digit formatting during insertion
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(36.dp)
-                            .border(
-                                1.dp,
-                                if (canRegisterEntry) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                RoundedCornerShape(8.dp)
-                            )
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (paymentAmountFormatted.isEmpty()) {
+                        if (isDeactivated && !canRegisterEntry) {
                             Text(
-                                text = if (isDeactivated) "Valor da devolução (MT)" else "Valor da prestação (MT)",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (canRegisterEntry) 0.6f else 0.35f)
+                                text = "Cliente desativado com Total Pago 0,00 MT. Não é necessário registar nenhuma prestação.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
-                        BasicTextField(
+
+                        OutlinedTextField(
                             value = paymentAmountFormatted,
                             onValueChange = { if (canRegisterEntry) paymentAmountFormatted = formatInputDigits(it) },
                             enabled = canRegisterEntry,
-                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(if (isDeactivated) "Valor da devolução" else "Valor da prestação") },
+                            suffix = { Text("MT") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            textStyle = LocalTextStyle.current.copy(
-                                fontSize = 12.sp,
-                                color = if (canRegisterEntry) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            )
+                            modifier = Modifier.fillMaxWidth()
                         )
-                    }
 
-                    // Optional Comment Field
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(36.dp)
-                            .border(
-                                1.dp,
-                                if (canRegisterEntry) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                RoundedCornerShape(8.dp)
-                            )
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (paymentCommentInput.isEmpty()) {
-                            Text(
-                                "Comentário / Observação (Opcional)",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (canRegisterEntry) 0.6f else 0.35f)
-                            )
-                        }
-                        BasicTextField(
+                        OutlinedTextField(
                             value = paymentCommentInput,
                             onValueChange = { if (canRegisterEntry) paymentCommentInput = it },
                             enabled = canRegisterEntry,
-                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Comentário / Observação (Opcional)") },
                             singleLine = true,
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            textStyle = LocalTextStyle.current.copy(
-                                fontSize = 12.sp,
-                                color = if (canRegisterEntry) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            )
+                            modifier = Modifier.fillMaxWidth()
                         )
-                    }
 
-                    val hasPhone = currentClient.phones.isNotEmpty() && currentClient.phones.any { it.number.isNotBlank() }
-                    val smsPermContext = androidx.compose.ui.platform.LocalContext.current
-                    val sendSmsPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-                    ) { granted ->
-                        if (!granted) {
-                            viewModel.addLog("⚠️ Permissão SEND_SMS negada. Conceda nas Definições do Android para enviar comprovativos via SIM.")
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                if (!sendSmsReceipt && !hasPhone) {
-                                    showNoPhoneError = true
-                                } else {
-                                    val next = !sendSmsReceipt
-                                    sendSmsReceipt = next
-                                    if (next && androidx.core.content.ContextCompat.checkSelfPermission(
-                                            smsPermContext,
-                                            android.Manifest.permission.SEND_SMS
-                                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        sendSmsPermLauncher.launch(android.Manifest.permission.SEND_SMS)
-                                    }
-                                }
-                            },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = sendSmsReceipt,
-                            onCheckedChange = { checked ->
-                                if (checked && !hasPhone) {
-                                    showNoPhoneError = true
-                                    sendSmsReceipt = false
-                                } else {
-                                    sendSmsReceipt = checked
-                                    if (checked && androidx.core.content.ContextCompat.checkSelfPermission(
-                                            smsPermContext,
-                                            android.Manifest.permission.SEND_SMS
-                                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        sendSmsPermLauncher.launch(android.Manifest.permission.SEND_SMS)
-                                    }
-                                }
+                        val hasPhone = currentClient.phones.isNotEmpty() && currentClient.phones.any { it.number.isNotBlank() }
+                        val smsPermContext = androidx.compose.ui.platform.LocalContext.current
+                        val sendSmsPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                        ) { granted ->
+                            if (!granted) {
+                                viewModel.addLog("⚠️ Permissão SEND_SMS negada. Conceda nas Definições do Android para enviar comprovativos via SIM.")
                             }
-                        )
-                        Text("Enviar comprovativo automático por SMS", fontSize = 11.sp)
-                    }
+                        }
 
-                    if (sendSmsReceipt) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 24.dp, top = 2.dp, bottom = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                .clickable {
+                                    if (!sendSmsReceipt && !hasPhone) {
+                                        showNoPhoneError = true
+                                    } else {
+                                        val next = !sendSmsReceipt
+                                        sendSmsReceipt = next
+                                        if (next && androidx.core.content.ContextCompat.checkSelfPermission(
+                                                smsPermContext,
+                                                android.Manifest.permission.SEND_SMS
+                                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            sendSmsPermLauncher.launch(android.Manifest.permission.SEND_SMS)
+                                        }
+                                    }
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Rotas de Envio do Comprovativo (Múltipla escolha):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            
+                            Checkbox(
+                                checked = sendSmsReceipt,
+                                onCheckedChange = { checked ->
+                                    if (checked && !hasPhone) {
+                                        showNoPhoneError = true
+                                        sendSmsReceipt = false
+                                    } else {
+                                        sendSmsReceipt = checked
+                                        if (checked && androidx.core.content.ContextCompat.checkSelfPermission(
+                                                smsPermContext,
+                                                android.Manifest.permission.SEND_SMS
+                                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            sendSmsPermLauncher.launch(android.Manifest.permission.SEND_SMS)
+                                        }
+                                    }
+                                }
+                            )
+                            Text("Enviar comprovativo", fontSize = 12.sp)
+                        }
+
+                        if (sendSmsReceipt) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeSimChecked = !routeSimChecked },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, top = 2.dp, bottom = 4.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Checkbox(checked = routeSimChecked, onCheckedChange = { routeSimChecked = it }, modifier = Modifier.scale(0.7f))
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text("SIM", fontSize = 11.sp)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeAppDiretoChecked = !routeAppDiretoChecked },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = routeAppDiretoChecked, onCheckedChange = { routeAppDiretoChecked = it }, modifier = Modifier.scale(0.7f))
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text("App", fontSize = 11.sp)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(26.dp).clickable { routeGatewayChecked = !routeGatewayChecked },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = routeGatewayChecked, onCheckedChange = { routeGatewayChecked = it }, modifier = Modifier.scale(0.7f))
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text("Gateway", fontSize = 11.sp)
+                                FilterChip(
+                                    selected = routeSimChecked,
+                                    onClick = { routeSimChecked = !routeSimChecked },
+                                    label = { Text("SIM", fontSize = 11.sp, maxLines = 1) }
+                                )
+                                FilterChip(
+                                    selected = routeAppDiretoChecked,
+                                    onClick = { routeAppDiretoChecked = !routeAppDiretoChecked },
+                                    label = { Text("App", fontSize = 11.sp, maxLines = 1) }
+                                )
+                                FilterChip(
+                                    selected = routeGatewayChecked,
+                                    onClick = { routeGatewayChecked = !routeGatewayChecked },
+                                    label = { Text("Gateway", fontSize = 11.sp, maxLines = 1) }
+                                )
                             }
                         }
-                    }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(20.dp)
-                            .padding(horizontal = 4.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
                         if (showNoPhoneError) {
                             Text(
                                 text = "Cliente sem número associado",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.error,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             )
                         }
                     }
-                }
-            },
-            confirmButton = {
-                val parsedAmount = parseInputDigits(paymentAmountFormatted)
-                val isDeactivated = !currentClient.active
-                val canRegisterEntry = !isDeactivated || currentClient.totalPaid > 0.001
-                Button(
-                    onClick = {
-                        if (canRegisterEntry && parsedAmount > 0.0) {
-                            val selectedRoutes = mutableListOf<Route>()
-                            if (routeSimChecked) selectedRoutes.add(Route.SIM)
-                            if (routeAppDiretoChecked) selectedRoutes.add(Route.APP_DIRETO)
-                            if (routeGatewayChecked) selectedRoutes.add(Route.TWILIO)
 
-                            viewModel.addClientPayment(currentClient.id, parsedAmount, paymentCommentInput, sendSmsReceipt, selectedRoutes)
-                            paymentAmountFormatted = ""
-                            paymentCommentInput = ""
+                    HorizontalDivider()
+
+                    // Fixed Footer
+                    val parsedAmount = parseInputDigits(paymentAmountFormatted)
+                    val isDeactivatedFooter = !currentClient.active
+                    val canRegisterFooter = !isDeactivatedFooter || currentClient.totalPaid > 0.001
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { clientPaymentsDialog = null }) {
+                            Text("Fechar")
                         }
-                    },
-                    enabled = canRegisterEntry && parseInputDigits(paymentAmountFormatted) > 0.0
-                ) {
-                    Text(if (isDeactivated) "Confirmar Devolução" else "Confirmar Pagamento")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { clientPaymentsDialog = null }) {
-                    Text("Fechar")
+                        Button(
+                            onClick = {
+                                if (canRegisterFooter && parsedAmount > 0.0) {
+                                    val selectedRoutes = mutableListOf<Route>()
+                                    if (routeSimChecked) selectedRoutes.add(Route.SIM)
+                                    if (routeAppDiretoChecked) selectedRoutes.add(Route.APP_DIRETO)
+                                    if (routeGatewayChecked) selectedRoutes.add(Route.TWILIO)
+
+                                    viewModel.addClientPayment(currentClient.id, parsedAmount, paymentCommentInput, sendSmsReceipt, selectedRoutes)
+                                    paymentAmountFormatted = ""
+                                    paymentCommentInput = ""
+                                }
+                            },
+                            enabled = canRegisterFooter && parsedAmount > 0.0
+                        ) {
+                            Text(if (isDeactivatedFooter) "Confirmar Devolução" else "Confirmar Pagamento")
+                        }
+                    }
                 }
             }
-        )
+        }
 
         // Confirmation dialogs inside Gerir Pagamentos (Never closes main payments dialog on cancel/confirm!)
         confirmEditInstallmentDialog?.let { (pId, newAmount) ->
@@ -2418,15 +2511,22 @@ fun ClientsScreen(
                                         val isChecked = editCourses[key] == true
                                         val isFirstAssociated = idx == 0 && isChecked
                                         Surface(
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { editCourses[key] = !isChecked },
+                                            modifier = Modifier.fillMaxWidth().height(26.dp).clickable { editCourses[key] = !isChecked },
                                             color = if (isFirstAssociated || isChecked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
                                         ) {
                                             Row(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                Text("📚 $course ($inst)", fontSize = 10.sp, fontWeight = if (isFirstAssociated) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                                                Text(
+                                                    "📚 $course ($inst)",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = if (isFirstAssociated) FontWeight.Bold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                                 Checkbox(checked = isChecked, onCheckedChange = { editCourses[key] = it }, modifier = Modifier.scale(0.6f))
                                             }
                                         }
@@ -3330,11 +3430,6 @@ fun ClientSelfProfileView(
                         Text("Operador: ${com.mattaatta.model.maskOperatorLabel(op)}", fontSize = 12.sp)
                     }
                     Text("Código de Verificação (SAS): ${activeE2eeLink.sas}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text(
-                        "Apenas o operador ou Super-Operador pode desvincular este dispositivo.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
@@ -3345,29 +3440,89 @@ fun ClientSelfProfileView(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(currentClient.name, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text(
+                        text = currentClient.name,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     if (currentClient.email.isNotBlank()) {
                         Text("E-mail: ${currentClient.email}", fontSize = 13.sp)
                     }
                     if (currentClient.phones.isNotEmpty()) {
-                        Text(
-                            "Telemóvel(eis): ${currentClient.phones.joinToString(", ") { it.number }}",
-                            fontSize = 13.sp
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Phone,
+                                contentDescription = "Telemóvel(eis)",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = currentClient.phones.joinToString(", ") { it.number },
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                     if (currentClient.institutions.isNotEmpty()) {
-                        Text("Instituições: ${currentClient.institutions.joinToString(", ")}", fontSize = 13.sp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountBalance,
+                                contentDescription = "Instituições",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = currentClient.institutions.joinToString(", "),
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                     if (currentClient.courses.isNotEmpty()) {
-                        Text("Cursos: ${currentClient.courses.joinToString(", ")}", fontSize = 13.sp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.School,
+                                contentDescription = "Cursos",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = currentClient.courses.joinToString(", "),
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                     val displayDisciplines = viewModel.getEffectiveDisciplinesForClient(currentClient)
                     if (displayDisciplines.isNotEmpty()) {
-                        Text("Disciplinas: ${displayDisciplines.joinToString(", ")}", fontSize = 13.sp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                contentDescription = "Disciplinas",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = displayDisciplines.joinToString(", "),
+                                fontSize = 13.sp
+                            )
+                        }
                     }
-                    if (currentClient.year.isNotBlank()) {
-                        Text("Ano: ${currentClient.year}", fontSize = 13.sp)
-                    }
+                    val dynamicYear = com.mattaatta.model.computeAcademicYearLabel(
+                        viewModel.getClientExamDate(currentClient) ?: currentClient.examDate
+                    )
+                    Text("Ano: $dynamicYear", fontSize = 13.sp)
                     Text(
                         text = com.mattaatta.model.formatClientExamDateText(currentClient.examDate),
                         fontSize = 13.sp,

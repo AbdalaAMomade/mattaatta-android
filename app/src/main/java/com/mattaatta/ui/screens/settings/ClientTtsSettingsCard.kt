@@ -10,8 +10,18 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Headset
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VolumeUp
+import com.mattaatta.ui.theme.MattaattaColors
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -58,24 +68,37 @@ fun ClientTtsSettingsCard(
     onToggleExpanded: () -> Unit,
     onSpeakRepeated: (String, Int) -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MattaattaColors.CardBorder),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = {},
-                        onLongClick = { onToggleExpanded() }
-                    ),
+                    .clickable { onToggleExpanded() },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    "🎧 Configurações de Leitura de Voz (TTS)",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Headset,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        "Configurações de Leitura de Voz (TTS)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Icon(
                     imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                     contentDescription = "Expandir/Colapsar"
@@ -104,6 +127,35 @@ fun ClientTtsSettingsCard(
                 Switch(
                     checked = viewModel.clientReadEncryptedRoute,
                     onCheckedChange = { viewModel.updateClientReadEncryptedRoute(it) }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Manter ecrã ligado com a app aberta", fontSize = 12.sp)
+                Switch(
+                    checked = viewModel.clientKeepScreenOn,
+                    onCheckedChange = { viewModel.updateClientKeepScreenOn(it) }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Afixar app no primeiro plano", fontSize = 12.sp)
+                Switch(
+                    checked = viewModel.clientPinAppForeground,
+                    onCheckedChange = { viewModel.updateClientPinAppForeground(it) }
+                )
+            }
+            if (viewModel.clientPinAppForeground) {
+                Text(
+                    "Para desafixar manualmente, use o gesto do sistema ou desligue este interruptor.",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             val smsPermContext = LocalContext.current
@@ -352,11 +404,17 @@ fun ClientTtsSettingsCard(
                     enabled = !cachePreparing,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Icon(
+                        imageVector = if (isCacheComplete) Icons.Default.Refresh else Icons.Default.Bolt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.size(6.dp))
                     Text(
                         when {
                             cachePreparing -> "A gerar áudios locais..."
-                            isCacheComplete -> "🔄 Regerar Voz Instantânea"
-                            else -> "⚡ Preparar Voz Instantânea"
+                            isCacheComplete -> "Regerar Voz Instantânea"
+                            else -> "Preparar Voz Instantânea"
                         },
                         maxLines = 1
                     )
@@ -375,6 +433,7 @@ fun ClientTtsSettingsCard(
                 val requiredPermissions = remember {
                     buildList {
                         add(Manifest.permission.RECEIVE_SMS)
+                        add(Manifest.permission.READ_SMS)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             add(Manifest.permission.POST_NOTIFICATIONS)
                         }
@@ -418,6 +477,7 @@ fun ClientTtsSettingsCard(
                                 val names = missingPermissions.map {
                                     when (it) {
                                         Manifest.permission.RECEIVE_SMS -> "Receber SMS"
+                                        Manifest.permission.READ_SMS -> "Ler SMS"
                                         Manifest.permission.POST_NOTIFICATIONS -> "Notificações"
                                         Manifest.permission.BLUETOOTH_CONNECT -> "Bluetooth"
                                         else -> it
@@ -463,11 +523,18 @@ fun ClientTtsSettingsCard(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.BatteryChargingFull,
+                        contentDescription = null,
+                        tint = if (ignoringBattery) MattaattaColors.Success else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.size(6.dp))
                     Text(
                         if (ignoringBattery) {
-                            "🔋 Segundo plano sem restrição: ✅ Ativo"
+                            "Segundo plano sem restrição: Ativo"
                         } else {
-                            "🔋 Permitir leitura com ecrã desligado"
+                            "Permitir leitura com ecrã desligado"
                         },
                         maxLines = 1,
                         fontSize = 11.sp
@@ -479,10 +546,11 @@ fun ClientTtsSettingsCard(
                 val svcRunning = com.mattaatta.service.ClientTtsListenerService.isRunning
                 val svcHealthy = com.mattaatta.service.ClientTtsListenerService.isListenerHealthy
                 val svcError = com.mattaatta.service.ClientTtsListenerService.lastListenerError
+                val svcStartError = com.mattaatta.service.ClientTtsListenerService.lastServiceError
                 val headsetOk = com.mattaatta.tts.HeadsetHelper.isHeadsetConnected(ttsContext)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         "Diagnóstico de Leitura",
@@ -490,18 +558,69 @@ fun ClientTtsSettingsCard(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            Triple("Serviço", if (svcRunning) "Ativo" else "Parado", svcRunning),
+                            Triple("Canal", if (svcHealthy) "Ligado" else "Erro", svcHealthy),
+                            Triple("Auricular", if (headsetOk) "Ligado" else "Deslig.", headsetOk)
+                        ).forEach { (label, stateText, isOk) ->
+                            val dotColor = if (isOk) MattaattaColors.Success else MaterialTheme.colorScheme.error
+                            androidx.compose.material3.Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = dotColor.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, dotColor.copy(alpha = 0.35f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        androidx.compose.foundation.layout.Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .background(dotColor, CircleShape)
+                                        )
+                                        Text(
+                                            label,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Text(
+                                        stateText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = dotColor,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (!svcError.isNullOrBlank() && !svcHealthy) {
+                        Text(
+                            "Detalhe do canal: $svcError",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (!svcStartError.isNullOrBlank()) {
+                        Text(
+                            "Erro do serviço: $svcStartError",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     Text(
-                        "Serviço: ${if (svcRunning) "Ativo" else "Parado"} • Canal: ${if (svcHealthy) "Ligado" else svcError ?: "Desligado"}",
-                        fontSize = 11.sp,
-                        color = if (svcRunning && svcHealthy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        "Auricular: ${if (headsetOk) "Ligado" else "Desligado"} • Fila: ${com.mattaatta.tts.TtsSpeaker.pendingQueueCount}",
-                        fontSize = 11.sp,
-                        color = if (headsetOk) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        "Estado TTS: ${com.mattaatta.tts.TtsSpeaker.lastDiagnosticStatus}",
+                        "Fila: ${com.mattaatta.tts.TtsSpeaker.pendingQueueCount} • Estado TTS: ${com.mattaatta.tts.TtsSpeaker.lastDiagnosticStatus}",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -510,6 +629,54 @@ fun ClientTtsSettingsCard(
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                HorizontalDivider()
+
+                val bgGuide = remember { com.mattaatta.tts.BackgroundAutostartHelper.getGuide() }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = androidx.compose.material3.CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "⚙️ Manter ativo em ${bgGuide.brandLabel}",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        bgGuide.steps.forEach { step ->
+                            Text(
+                                text = step,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { com.mattaatta.tts.BackgroundAutostartHelper.openAutostartSettings(ttsContext) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                Text("Abrir Auto-start", fontSize = 10.sp, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { com.mattaatta.tts.BackgroundAutostartHelper.openAppDetailsSettings(ttsContext) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                Text("Definições da App", fontSize = 10.sp, maxLines = 1)
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -7,17 +7,17 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.provider.Telephony
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -42,7 +42,11 @@ class ClientTtsListenerService : Service() {
     private var serviceWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var audioManager: AudioManager? = null
-    private var dynamicSmsReceiver: SmsTtsReceiver? = null
+    private var mediaSession: MediaSession? = null
+    private var smsInboxObserver: SmsInboxObserver? = null
+    private val heartbeatHandler = Handler(Looper.getMainLooper())
+    private var heartbeatRunnable: Runnable? = null
+    private var smsPollRunnable: Runnable? = null
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -76,21 +80,30 @@ class ClientTtsListenerService : Service() {
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
 
-        // Regista receiver dinâmico de SMS enquanto o serviço está vivo (garante receção com ecrã bloqueado).
+        // Observa content://sms/inbox (redundância para OEMs que bloqueiam SMS_RECEIVED em 2.º plano).
         try {
-            val smsFilter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION).apply {
-                priority = 999
-            }
-            val receiver = SmsTtsReceiver()
-            ContextCompat.registerReceiver(
-                this,
-                receiver,
-                smsFilter,
-                ContextCompat.RECEIVER_EXPORTED
+            val observer = SmsInboxObserver(this, Handler(Looper.getMainLooper()))
+            contentResolver.registerContentObserver(
+                android.provider.Telephony.Sms.Inbox.CONTENT_URI,
+                true,
+                observer
             )
-            dynamicSmsReceiver = receiver
+            smsInboxObserver = observer
         } catch (e: Exception) {
-            Log.w(TAG, "Failed registering dynamic SmsTtsReceiver", e)
+            Log.w(TAG, "Failed registering SmsInboxObserver", e)
+        }
+
+        // MediaSession nativa para evitar que Android 14-17 / Samsung congele o serviço mediaPlayback.
+        try {
+            mediaSession = MediaSession(this, "MattaattaTtsSession").apply {
+                isActive = true
+                setPlaybackState(buildPlaybackState(PlaybackState.STATE_PAUSED))
+            }
+            TtsSpeaker.onPlaybackStateChanged = { speaking ->
+                updateMediaSessionState(speaking)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed initializing MediaSession", e)
         }
 
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -122,21 +135,96 @@ class ClientTtsListenerService : Service() {
         }
 
         val link = loadClientLink()
-        if (link == null) {
+        val isKeepAliveOrSpeak = intent?.action == ACTION_SPEAK_MESSAGE || intent?.action == ACTION_KEEP_ALIVE
+        if (link == null && !isKeepAliveOrSpeak) {
             stopSelf()
             return START_NOT_STICKY
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification())
-        isRunning = true
-
-        if (activeChannel != link.channel) {
-            attachListeners(link)
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification())
+            isRunning = true
+            lastServiceError = null
+        } catch (e: Exception) {
+            lastServiceError = e.localizedMessage ?: e.javaClass.simpleName
+            Log.e(TAG, "startForeground failed", e)
         }
-        if (HeadsetHelper.isHeadsetConnected(this)) {
+
+        if (link != null && activeChannel != link.channel) {
+            attachListeners(link)
+            startHeartbeat()
+        }
+        startSmsPolling()
+
+        if (intent?.action == ACTION_SPEAK_MESSAGE) {
+            val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
+            val msgId = intent.getStringExtra(EXTRA_MESSAGE_ID)
+            val reps = intent.getIntExtra(EXTRA_REPETITIONS, TtsPrefs.getPhraseRepetitions(this))
+            val priorityRank = intent.getIntExtra(EXTRA_PRIORITY, com.mattaatta.tts.ReadPriority.SMS.rank)
+            val autoDeleteMs = intent.getLongExtra(EXTRA_AUTO_DELETE_AT_MS, 0L)
+            val priority = com.mattaatta.tts.ReadPriority.entries.firstOrNull { it.rank == priorityRank }
+                ?: com.mattaatta.tts.ReadPriority.SMS
+            if (text.isNotBlank()) {
+                TtsSpeaker.speak(
+                    context = this,
+                    text = text,
+                    repetitions = reps,
+                    messageId = msgId,
+                    requireHeadset = true,
+                    autoDeleteAtMs = autoDeleteMs,
+                    initialCompleted = 0,
+                    trackPending = true,
+                    priority = priority
+                )
+            }
+        } else if (HeadsetHelper.isHeadsetConnected(this)) {
             TtsSpeaker.resumePendingIfReady(this)
         }
         return START_STICKY
+    }
+
+    private fun buildPlaybackState(state: Int): PlaybackState =
+        PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+            .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+            .build()
+
+    private fun updateMediaSessionState(speaking: Boolean) {
+        try {
+            mediaSession?.setPlaybackState(
+                buildPlaybackState(if (speaking) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED)
+            )
+        } catch (_: Exception) {}
+    }
+
+    private fun startHeartbeat() {
+        heartbeatRunnable?.let { heartbeatHandler.removeCallbacks(it) }
+        val r = object : Runnable {
+            override fun run() {
+                if (!isRunning) return
+                val link = loadClientLink()
+                if (link != null && !isListenerHealthy) {
+                    Log.i(TAG, "Heartbeat: listener unhealthy, reattaching")
+                    attachListeners(link)
+                }
+                heartbeatHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
+            }
+        }
+        heartbeatRunnable = r
+        heartbeatHandler.postDelayed(r, HEARTBEAT_INTERVAL_MS)
+    }
+
+    private fun startSmsPolling() {
+        smsPollRunnable?.let { heartbeatHandler.removeCallbacks(it) }
+        val r = object : Runnable {
+            override fun run() {
+                if (!isRunning) return
+                SmsInboxObserver.scanOnce(this@ClientTtsListenerService)
+                heartbeatHandler.postDelayed(this, SMS_POLL_INTERVAL_MS)
+            }
+        }
+        smsPollRunnable = r
+        heartbeatHandler.postDelayed(r, SMS_POLL_INTERVAL_MS)
     }
 
     private fun loadClientLink(): ClientLink? {
@@ -354,15 +442,25 @@ class ClientTtsListenerService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        heartbeatRunnable?.let { heartbeatHandler.removeCallbacks(it) }
+        heartbeatRunnable = null
+        smsPollRunnable?.let { heartbeatHandler.removeCallbacks(it) }
+        smsPollRunnable = null
+        try {
+            smsInboxObserver?.let { contentResolver.unregisterContentObserver(it) }
+        } catch (_: Exception) {}
+        smsInboxObserver = null
         detachListeners()
+        TtsSpeaker.onPlaybackStateChanged = null
+        try {
+            mediaSession?.isActive = false
+            mediaSession?.release()
+        } catch (_: Exception) {}
+        mediaSession = null
         try {
             audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
         } catch (_: Exception) {}
         audioManager = null
-        try {
-            dynamicSmsReceiver?.let { unregisterReceiver(it) }
-        } catch (_: Exception) {}
-        dynamicSmsReceiver = null
         try {
             if (serviceWakeLock?.isHeld == true) serviceWakeLock?.release()
         } catch (_: Exception) {}
@@ -381,7 +479,16 @@ class ClientTtsListenerService : Service() {
         private const val TAG = "ClientTtsService"
         private const val CHANNEL_ID = "mattaatta_tts_listener"
         private const val NOTIFICATION_ID = 4102
+        private const val HEARTBEAT_INTERVAL_MS = 120_000L
+        private const val SMS_POLL_INTERVAL_MS = 5_000L
         const val ACTION_STOP = "com.mattaatta.ACTION_STOP_TTS_SERVICE"
+        const val ACTION_SPEAK_MESSAGE = "com.mattaatta.ACTION_SPEAK_MESSAGE"
+        const val ACTION_KEEP_ALIVE = "com.mattaatta.ACTION_KEEP_ALIVE"
+        const val EXTRA_TEXT = "extra_text"
+        const val EXTRA_MESSAGE_ID = "extra_message_id"
+        const val EXTRA_REPETITIONS = "extra_repetitions"
+        const val EXTRA_PRIORITY = "extra_priority"
+        const val EXTRA_AUTO_DELETE_AT_MS = "extra_auto_delete_at_ms"
 
         @Volatile
         var isRunning: Boolean = false
@@ -395,12 +502,59 @@ class ClientTtsListenerService : Service() {
         var lastListenerError: String? = null
             private set
 
-        fun start(context: Context) {
+        @Volatile
+        var lastServiceError: String? = null
+            private set
+
+        fun start(context: Context): Boolean {
             val intent = Intent(context, ClientTtsListenerService::class.java)
-            try {
+            return try {
                 ContextCompat.startForegroundService(context, intent)
+                true
             } catch (e: Exception) {
+                lastServiceError = e.localizedMessage ?: e.javaClass.simpleName
                 Log.w(TAG, "Unable to start ClientTtsListenerService", e)
+                false
+            }
+        }
+
+        fun startKeepAlive(context: Context): Boolean {
+            val intent = Intent(context, ClientTtsListenerService::class.java).apply {
+                action = ACTION_KEEP_ALIVE
+            }
+            return try {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            } catch (e: Exception) {
+                lastServiceError = e.localizedMessage ?: e.javaClass.simpleName
+                Log.w(TAG, "Unable to start ClientTtsListenerService (keep-alive)", e)
+                false
+            }
+        }
+
+        fun startForSpeech(
+            context: Context,
+            text: String,
+            messageId: String,
+            repetitions: Int,
+            priorityRank: Int,
+            autoDeleteAtMs: Long = 0L
+        ): Boolean {
+            val intent = Intent(context, ClientTtsListenerService::class.java).apply {
+                action = ACTION_SPEAK_MESSAGE
+                putExtra(EXTRA_TEXT, text)
+                putExtra(EXTRA_MESSAGE_ID, messageId)
+                putExtra(EXTRA_REPETITIONS, repetitions)
+                putExtra(EXTRA_PRIORITY, priorityRank)
+                putExtra(EXTRA_AUTO_DELETE_AT_MS, autoDeleteAtMs)
+            }
+            return try {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            } catch (e: Exception) {
+                lastServiceError = e.localizedMessage ?: e.javaClass.simpleName
+                Log.w(TAG, "Unable to start ClientTtsListenerService for speech", e)
+                false
             }
         }
 

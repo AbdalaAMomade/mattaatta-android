@@ -70,6 +70,15 @@ object TtsSpeaker {
     var isSpeaking by mutableStateOf(false)
         private set
 
+    var onPlaybackStateChanged: ((Boolean) -> Unit)? = null
+
+    private fun setSpeakingState(speaking: Boolean) {
+        if (isSpeaking != speaking) {
+            isSpeaking = speaking
+            onPlaybackStateChanged?.invoke(speaking)
+        }
+    }
+
     var activeMessageId by mutableStateOf<String?>(null)
         private set
 
@@ -215,7 +224,7 @@ object TtsSpeaker {
                         override fun onStart(utteranceId: String?) {
                             mainHandler.post {
                                 if (utteranceId == currentUtteranceId) {
-                                    isSpeaking = true
+                                    setSpeakingState(true)
                                 }
                             }
                         }
@@ -343,6 +352,11 @@ object TtsSpeaker {
         }
 
         val shouldTrack = trackPending && messageId != null
+        // Garante que o ForegroundService (MediaSession + WakeLock) está ativo durante toda a leitura,
+        // impedindo que o Android/Samsung congele o processo quando o ecrã bloqueia.
+        if (requireHeadset && !com.mattaatta.service.ClientTtsListenerService.isRunning) {
+            com.mattaatta.service.ClientTtsListenerService.startKeepAlive(ctx)
+        }
         init(ctx)
         mainHandler.post {
             ensureQueueLoaded(ctx)
@@ -511,7 +525,7 @@ object TtsSpeaker {
                 pairPauseSeconds = pairPauseSeconds
             )
             lastDiagnosticStatus = "A ler via cache local (${String.format(Locale.getDefault(), "%.2f×", rate)})"
-            isSpeaking = true
+            setSpeakingState(true)
             playNextCachedClip()
             return
         }
@@ -539,7 +553,7 @@ object TtsSpeaker {
         requestSpeechAudioFocus()
         if (!ready || tts == null) {
             pendingTtsStart = true
-            isSpeaking = true
+            setSpeakingState(true)
             ensureEngine()
             return
         }
@@ -587,7 +601,7 @@ object TtsSpeaker {
         // Enquanto aguarda o intervalo (em minutos), liberta o estado "isSpeaking",
         // mas agenda AlarmManager.setAndAllowWhileIdle para acordar mesmo em Doze.
         if (intervalMin > 0) {
-            isSpeaking = false
+            setSpeakingState(false)
             abandonSpeechAudioFocus()
             try {
                 if (wakeLock?.isHeld == true) wakeLock?.release()
@@ -686,6 +700,7 @@ object TtsSpeaker {
                 if (next.finishesRepetition || clipQueue.isEmpty()) {
                     onSingleRepetitionCompleted()
                 } else if (next.delayAfterMs > 0L) {
+                    acquirePlaybackWakeLock()
                     val r = Runnable { playNextCachedClip() }
                     scheduledRunnable = r
                     mainHandler.postDelayed(r, next.delayAfterMs)
@@ -700,7 +715,7 @@ object TtsSpeaker {
                 true
             }
             mp.prepare()
-            isSpeaking = true
+            setSpeakingState(true)
             mp.start()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 try {
@@ -747,7 +762,7 @@ object TtsSpeaker {
                 pendingTtsStart = true
                 ensureEngine()
             } else {
-                isSpeaking = true
+                setSpeakingState(true)
             }
         } catch (e: Exception) {
             Log.e(TAG, "engine.speak threw exception", e)
@@ -790,7 +805,7 @@ object TtsSpeaker {
                 TtsPrefs.savePendingRead(ctx, null)
             }
         }
-        isSpeaking = false
+        setSpeakingState(false)
         if (clearPending) {
             activeMessageId = null
             activeCompletedReps = 0
