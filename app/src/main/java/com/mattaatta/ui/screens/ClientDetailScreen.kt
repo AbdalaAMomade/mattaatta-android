@@ -49,11 +49,19 @@ fun ClientDetailScreen(
     val clientId = viewModel.selectedClientId ?: return
     val client = viewModel.clients.find { it.id == clientId } ?: return
 
+    DisposableEffect(clientId, client.link?.channel) {
+        viewModel.startWatchingClientChannelStatus(clientId)
+        onDispose {
+            viewModel.stopWatchingClientChannelStatus(clientId)
+        }
+    }
+
     var messageText by remember { mutableStateOf("") }
     var showSendConfirmation by remember { mutableStateOf(false) }
     var showEarphoneWarning by remember { mutableStateOf(false) }
     var showSimConsentDialog by remember { mutableStateOf(false) }
     var showUnlinkConfirmation by remember { mutableStateOf(false) }
+    var showRepairConfirmation by remember { mutableStateOf(false) }
     val allRoutes = remember { listOf(Route.SIM, Route.APP_DIRETO, Route.TWILIO) }
     val routeLabels = remember {
         mapOf(
@@ -169,17 +177,14 @@ fun ClientDetailScreen(
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                     Text("A gerar código QR...", fontSize = 11.sp)
                                 }
-                            } else if (link != null) {
-                                Text("Ligado • Código de Verificação (SAS): ${link.sas}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = { viewModel.startClientPairingInvite(client.id) }) {
-                                        Text("Novo Convite", fontSize = 11.sp)
-                                    }
-                                    TextButton(onClick = { showUnlinkConfirmation = true }) {
-                                        Text("Desvincular", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
-                                    }
-                                }
                             } else if (pending != null) {
+                                if (link != null) {
+                                    Text(
+                                        text = "O dispositivo atual (SAS: ${link.sas}) permanece ligado até o novo QR Code ser lido.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Text("Leia este QR Code no telemóvel do cliente (expira em 10 min):", fontSize = 11.sp)
                                 val qrBitmap = remember(pending.code) { generateQrImageBitmap(pending.code) }
                                 if (qrBitmap != null) {
@@ -207,8 +212,18 @@ fun ClientDetailScreen(
                                     Button(onClick = { clipboard.setText(AnnotatedString(pending.code)) }) {
                                         Text("Copiar Código", fontSize = 11.sp)
                                     }
-                                    TextButton(onClick = { viewModel.unlinkClientDevice(client.id) }) {
+                                    TextButton(onClick = { viewModel.cancelPendingInvite(client.id) }) {
                                         Text("Cancelar", fontSize = 11.sp)
+                                    }
+                                }
+                            } else if (link != null) {
+                                Text("Ligado • Código de Verificação (SAS): ${link.sas}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { showRepairConfirmation = true }) {
+                                        Text("Re-emparelhar", fontSize = 11.sp)
+                                    }
+                                    TextButton(onClick = { showUnlinkConfirmation = true }) {
+                                        Text("Desvincular", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             } else {
@@ -339,6 +354,28 @@ fun ClientDetailScreen(
                 }
             }
         }
+    }
+
+    // Re-pair E2EE confirmation dialog
+    if (showRepairConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showRepairConfirmation = false },
+            title = { Text("Confirmar Re-emparelhamento") },
+            text = { Text("Deseja gerar um novo QR Code de emparelhamento para ${client.name}? O dispositivo atual continuará ligado até que o novo QR Code seja lido.") },
+            confirmButton = {
+                Button(onClick = {
+                    showRepairConfirmation = false
+                    viewModel.startClientPairingInvite(client.id)
+                }) {
+                    Text("Gerar QR Code")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRepairConfirmation = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 
     // Unlink E2EE pairing confirmation dialog

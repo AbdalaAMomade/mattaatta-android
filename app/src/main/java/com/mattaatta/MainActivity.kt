@@ -69,6 +69,16 @@ class MainActivity : AppCompatActivity() {
 
             androidx.compose.runtime.LaunchedEffect(viewModel) {
                 viewModel.updateHeadsetConnection(isHeadsetConnected())
+                if (intent?.getBooleanExtra(com.mattaatta.worker.MissingPhoneReminderHelper.EXTRA_OPEN_NO_PHONE_FILTER, false) == true) {
+                    viewModel.requestOpenNoPhoneFilter()
+                    intent?.removeExtra(com.mattaatta.worker.MissingPhoneReminderHelper.EXTRA_OPEN_NO_PHONE_FILTER)
+                }
+                if (viewModel.isOperatorMode && viewModel.missingPhoneReminderDays > 0) {
+                    com.mattaatta.worker.MissingPhoneReminderScheduler.schedule(
+                        applicationContext,
+                        viewModel.missingPhoneReminderDays
+                    )
+                }
             }
 
             androidx.compose.runtime.LaunchedEffect(viewModel.clientKeepScreenOn, viewModel.isOperatorMode) {
@@ -108,6 +118,15 @@ class MainActivity : AppCompatActivity() {
     private fun checkPermissions() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.SEND_SMS), 101)
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(com.mattaatta.worker.MissingPhoneReminderHelper.EXTRA_OPEN_NO_PHONE_FILTER, false)) {
+            viewModelRef?.requestOpenNoPhoneFilter()
+            intent.removeExtra(com.mattaatta.worker.MissingPhoneReminderHelper.EXTRA_OPEN_NO_PHONE_FILTER)
         }
     }
 

@@ -48,16 +48,41 @@ class ClientTtsListenerService : Service() {
     private var heartbeatRunnable: Runnable? = null
     private var smsPollRunnable: Runnable? = null
 
+    private fun uploadHeadsetStateToChannel(connected: Boolean) {
+        try {
+            val link = loadClientLink() ?: return
+            if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser == null) return
+            FirebaseFirestore.getInstance()
+                .collection("channels")
+                .document(link.channel)
+                .update(
+                    mapOf(
+                        "earphoneConnected" to connected,
+                        "earphoneUpdatedAtMs" to System.currentTimeMillis()
+                    )
+                )
+                .addOnFailureListener { e ->
+                    Log.w(TAG, "Failed uploading headset state to channel ${link.channel}", e)
+                }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error uploading headset state", e)
+        }
+    }
+
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-            if (HeadsetHelper.isHeadsetConnected(this@ClientTtsListenerService)) {
+            val connected = HeadsetHelper.isHeadsetConnected(this@ClientTtsListenerService)
+            uploadHeadsetStateToChannel(connected)
+            if (connected) {
                 Log.i(TAG, "Headset connected in background; resuming pending TTS")
                 TtsSpeaker.resumePendingIfReady(this@ClientTtsListenerService)
             }
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-            if (!HeadsetHelper.isHeadsetConnected(this@ClientTtsListenerService)) {
+            val connected = HeadsetHelper.isHeadsetConnected(this@ClientTtsListenerService)
+            uploadHeadsetStateToChannel(connected)
+            if (!connected) {
                 Log.i(TAG, "Headset disconnected in background; pausing TTS")
                 TtsSpeaker.stop(clearPending = false)
             }
@@ -178,7 +203,10 @@ class ClientTtsListenerService : Service() {
                 )
             }
         } else if (HeadsetHelper.isHeadsetConnected(this)) {
+            uploadHeadsetStateToChannel(true)
             TtsSpeaker.resumePendingIfReady(this)
+        } else {
+            uploadHeadsetStateToChannel(false)
         }
         return START_STICKY
     }

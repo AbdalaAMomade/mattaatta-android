@@ -80,6 +80,7 @@ fun SettingsScreen(
     var isRegisterOperatorExpanded by remember { mutableStateOf(false) }
     var isClientPairingExpanded by remember { mutableStateOf(false) }
     var isOperatorLoginExpanded by remember { mutableStateOf(false) }
+    var operatorAuthMode by remember { mutableStateOf<String?>(null) } // null, "LOGIN", "REGISTER"
 
     DisposableEffect(Unit) {
         onDispose {
@@ -92,6 +93,7 @@ fun SettingsScreen(
             isRegisterOperatorExpanded = false
             isClientPairingExpanded = false
             isOperatorLoginExpanded = false
+            operatorAuthMode = null
         }
     }
 
@@ -537,16 +539,73 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
+                                val missingPhoneCount = viewModel.getClientsWithoutPhone().size
+                                val notifContext = LocalContext.current
+                                val notifPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                                    contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                                ) { _ -> }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Lembrete de Números Pendentes (${viewModel.missingPhoneReminderDays} dias)", fontSize = 12.sp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Lembrete de Números Pendentes",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            if (viewModel.missingPhoneReminderDays > 0) {
+                                                "Ativo: notifica a cada ${viewModel.missingPhoneReminderDays} dia(s) ($missingPhoneCount sem nº)"
+                                            } else {
+                                                "Desativado"
+                                            },
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     Switch(
                                         checked = viewModel.missingPhoneReminderDays > 0,
-                                        onCheckedChange = { viewModel.updateMissingPhoneReminderDays(if (it) 3 else 0) }
+                                        onCheckedChange = { enable ->
+                                            if (enable) {
+                                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                                    androidx.core.content.ContextCompat.checkSelfPermission(
+                                                        notifContext,
+                                                        android.Manifest.permission.POST_NOTIFICATIONS
+                                                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                                ) {
+                                                    notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                                }
+                                                viewModel.updateMissingPhoneReminderDays(
+                                                    com.mattaatta.worker.MissingPhoneReminderHelper.DEFAULT_DAYS
+                                                )
+                                            } else {
+                                                viewModel.updateMissingPhoneReminderDays(0)
+                                            }
+                                        }
                                     )
+                                }
+                                if (viewModel.missingPhoneReminderDays > 0) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Intervalo de notificação:", fontSize = 12.sp)
+                                            Text(
+                                                "${viewModel.missingPhoneReminderDays} dia(s) (máx. ${com.mattaatta.worker.MissingPhoneReminderHelper.MAX_DAYS})",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Slider(
+                                            value = viewModel.missingPhoneReminderDays.toFloat(),
+                                            onValueChange = { viewModel.updateMissingPhoneReminderDays(it.toInt()) },
+                                            valueRange = com.mattaatta.worker.MissingPhoneReminderHelper.MIN_DAYS.toFloat()..com.mattaatta.worker.MissingPhoneReminderHelper.MAX_DAYS.toFloat()
+                                        )
+                                    }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -910,12 +969,6 @@ fun SettingsScreen(
                                 ) {
                                     Text("Gerar Código SMS de Uso Único", maxLines = 1)
                                 }
-                                OutlinedButton(
-                                    onClick = onScanQrClick,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Escanear QR Code de Outro Dispositivo", maxLines = 1)
-                                }
                             }
                         }
                     }
@@ -970,6 +1023,43 @@ fun SettingsScreen(
                                 Text("Ler QR Code do Operador", maxLines = 1)
                             }
 
+                            var qrCodeManualInput by remember { mutableStateOf("") }
+                            var qrCodeManualError by remember { mutableStateOf<String?>(null) }
+                            OutlinedTextField(
+                                value = qrCodeManualInput,
+                                onValueChange = {
+                                    qrCodeManualInput = it
+                                    qrCodeManualError = null
+                                },
+                                enabled = !isClientPaired,
+                                label = { Text("Colar código do QR Code") },
+                                singleLine = true,
+                                isError = qrCodeManualError != null,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            qrCodeManualError?.let { err ->
+                                Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                            }
+                            viewModel.pairingStatusMessage?.takeIf { it.isNotBlank() }?.let { status ->
+                                Text(status, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                enabled = !isClientPaired && qrCodeManualInput.isNotBlank(),
+                                onClick = {
+                                    val clean = qrCodeManualInput.trim()
+                                    if (com.mattaatta.crypto.E2eeCrypto.parsePairingUri(clean) == null) {
+                                        qrCodeManualError = "Código de emparelhamento inválido. Copie o código completo debaixo do QR Code."
+                                    } else {
+                                        qrCodeManualError = null
+                                        viewModel.linkOperator(clean)
+                                        qrCodeManualInput = ""
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Vincular com Código QR", maxLines = 1)
+                            }
+
                             Spacer(modifier = Modifier.height(4.dp))
                             Text("Opção 2: Inserir Código SMS de Uso Único (10 dígitos)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             var smsCodeInput by remember { mutableStateOf("") }
@@ -1022,7 +1112,14 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { isOperatorLoginExpanded = !isOperatorLoginExpanded },
+                                    .clickable {
+                                        isOperatorLoginExpanded = !isOperatorLoginExpanded
+                                        if (!isOperatorLoginExpanded) {
+                                            operatorAuthMode = null
+                                            authMessage = null
+                                            loginError = false
+                                        }
+                                    },
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1033,111 +1130,167 @@ fun SettingsScreen(
                                 )
                             }
                             if (isOperatorLoginExpanded) {
-                            Text("Insira as suas credenciais para aceder ao modo administrativo ou registar-se:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-                            OutlinedTextField(
-                                value = nameInput,
-                                onValueChange = { nameInput = it },
-                                label = { Text("Nome do Operador (obrigatório ao registar)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = emailInput,
-                                onValueChange = { emailInput = it },
-                                label = { Text("E-mail do Operador") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = phoneInput,
-                                onValueChange = { phoneInput = it },
-                                label = { Text("Telefone (obrigatório ao registar, ex.: 841234567)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = passInput,
-                                onValueChange = { passInput = it },
-                                label = { Text("Palavra-passe do Operador") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            if (loginError) {
-                                LaunchedEffect(loginError) {
-                                    delay(5000L)
-                                    loginError = false
-                                }
-                            }
-                            val msg = authMessage
-                            if (msg != null) {
                                 Text(
-                                    text = msg,
-                                    color = if (loginError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    fontSize = 12.sp
+                                    "Escolha uma opção abaixo:",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = {
-                                        viewModel.loginOperator(emailInput, passInput) { success, err ->
-                                            if (success) {
-                                                loginError = false
-                                                authMessage = "Sessão iniciada com sucesso!"
-                                                emailInput = ""
-                                                passInput = ""
-                                            } else {
-                                                authMessage = err ?: "Erro ao iniciar sessão"
-                                                loginError = true
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("Entrar", maxLines = 1)
+                                    if (operatorAuthMode == "LOGIN") {
+                                        Button(
+                                            onClick = {
+                                                operatorAuthMode = "LOGIN"
+                                                authMessage = null
+                                                loginError = false
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Iniciar sessão", maxLines = 1, fontSize = 12.sp)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                operatorAuthMode = "LOGIN"
+                                                authMessage = null
+                                                loginError = false
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Iniciar sessão", maxLines = 1, fontSize = 12.sp)
+                                        }
+                                    }
+
+                                    if (operatorAuthMode == "REGISTER") {
+                                        Button(
+                                            onClick = {
+                                                operatorAuthMode = "REGISTER"
+                                                authMessage = null
+                                                loginError = false
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Registar-se", maxLines = 1, fontSize = 12.sp)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                operatorAuthMode = "REGISTER"
+                                                authMessage = null
+                                                loginError = false
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Registar-se", maxLines = 1, fontSize = 12.sp)
+                                        }
+                                    }
                                 }
-                                OutlinedButton(
-                                    onClick = {
-                                        if (nameInput.isBlank() || emailInput.isBlank() || phoneInput.isBlank() || passInput.isBlank()) {
-                                            loginError = true
-                                            authMessage = "Preencha nome, e-mail válido, telefone válido e palavra-passe para registar."
-                                        } else if (!com.mattaatta.model.OperatorEmailValidator.isValid(emailInput)) {
-                                            loginError = true
-                                            authMessage = "Endereço de e-mail inválido."
-                                        } else if (!com.mattaatta.model.OperatorPhoneValidator.isValidMozambique(phoneInput)) {
-                                            loginError = true
-                                            authMessage = "Número de telefone inválido. Use 9 dígitos iniciados por 82–87 (com ou sem +258)."
-                                        } else {
+
+                                if (operatorAuthMode != null) {
+                                    if (operatorAuthMode == "REGISTER") {
+                                        OutlinedTextField(
+                                            value = nameInput,
+                                            onValueChange = { nameInput = it },
+                                            label = { Text("Nome do Operador *") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = emailInput,
+                                        onValueChange = { emailInput = it },
+                                        label = { Text("E-mail do Operador *") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (operatorAuthMode == "REGISTER") {
+                                        OutlinedTextField(
+                                            value = phoneInput,
+                                            onValueChange = { phoneInput = it },
+                                            label = { Text("Telefone * (ex.: 841234567)") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = passInput,
+                                        onValueChange = { passInput = it },
+                                        label = { Text("Palavra-passe do Operador *") },
+                                        singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    if (loginError) {
+                                        LaunchedEffect(loginError) {
+                                            delay(5000L)
                                             loginError = false
-                                            viewModel.registerOperator(nameInput, emailInput, phoneInput, passInput) { success, msg ->
-                                                if (success) {
-                                                    loginError = false
-                                                    val info = msg ?: "Pedido enviado! Aguarda autorização do Super-Operador."
-                                                    authMessage = info
-                                                    showOperatorRegSuccessDialog = info
-                                                    nameInput = ""
-                                                    emailInput = ""
-                                                    phoneInput = ""
-                                                    passInput = ""
-                                                } else {
+                                        }
+                                    }
+                                    val msg = authMessage
+                                    if (msg != null) {
+                                        Text(
+                                            text = msg,
+                                            color = if (loginError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            if (operatorAuthMode == "LOGIN") {
+                                                viewModel.loginOperator(emailInput, passInput) { success, err ->
+                                                    if (success) {
+                                                        loginError = false
+                                                        authMessage = "Sessão iniciada com sucesso!"
+                                                        emailInput = ""
+                                                        passInput = ""
+                                                        operatorAuthMode = null
+                                                    } else {
+                                                        authMessage = err ?: "Erro ao iniciar sessão"
+                                                        loginError = true
+                                                    }
+                                                }
+                                            } else {
+                                                if (nameInput.isBlank() || emailInput.isBlank() || phoneInput.isBlank() || passInput.isBlank()) {
                                                     loginError = true
-                                                    authMessage = "Erro: ${msg ?: "Falha no registo"}"
+                                                    authMessage = "Preencha nome, e-mail válido, telefone válido e palavra-passe para registar."
+                                                } else if (!com.mattaatta.model.OperatorEmailValidator.isValid(emailInput)) {
+                                                    loginError = true
+                                                    authMessage = "Endereço de e-mail inválido."
+                                                } else if (!com.mattaatta.model.OperatorPhoneValidator.isValidMozambique(phoneInput)) {
+                                                    loginError = true
+                                                    authMessage = "Número de telefone inválido. Use 9 dígitos iniciados por 82–87 (com ou sem +258)."
+                                                } else {
+                                                    loginError = false
+                                                    viewModel.registerOperator(nameInput, emailInput, phoneInput, passInput) { success, msgReg ->
+                                                        if (success) {
+                                                            loginError = false
+                                                            val info = msgReg ?: "Pedido enviado! Aguarda autorização do Super-Operador."
+                                                            authMessage = info
+                                                            showOperatorRegSuccessDialog = info
+                                                            nameInput = ""
+                                                            emailInput = ""
+                                                            phoneInput = ""
+                                                            passInput = ""
+                                                            operatorAuthMode = null
+                                                        } else {
+                                                            loginError = true
+                                                            authMessage = "Erro: ${msgReg ?: "Falha no registo"}"
+                                                        }
+                                                    }
                                                 }
                                             }
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Registar", maxLines = 1)
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Submeter", maxLines = 1)
+                                    }
                                 }
-                            }
                             }
                         }
                     }

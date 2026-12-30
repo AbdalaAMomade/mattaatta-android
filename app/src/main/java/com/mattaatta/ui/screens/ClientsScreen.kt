@@ -150,13 +150,13 @@ private fun getInstTheme(index: Int): InstColorTheme {
 
 private enum class ClientFilter(val label: String) {
     ALL("Todos"),
+    NO_PHONE("Sem nº"),
+    NO_INSTITUTION("Sem instituição"),
+    NO_COURSE("Sem curso"),
     ACTIVE("Ativos"),
     INACTIVE("Inativos"),
     OWING("Em dívida"),
-    PAID("Pagos"),
-    NO_PHONE("Sem nº"),
-    NO_INSTITUTION("Sem instituição"),
-    NO_COURSE("Sem curso")
+    PAID("Pagos")
 }
 
 private data class PinnedHeaderInfo(
@@ -238,6 +238,12 @@ fun ClientsScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(ClientFilter.ALL) }
+    LaunchedEffect(viewModel.pendingOpenNoPhoneFilter) {
+        if (viewModel.pendingOpenNoPhoneFilter) {
+            activeFilter = ClientFilter.NO_PHONE
+            viewModel.consumeOpenNoPhoneFilter()
+        }
+    }
     var showAddDialog by remember { mutableStateOf(false) }
 
     var expandedCardId by remember { mutableStateOf<Int?>(null) }
@@ -415,8 +421,57 @@ fun ClientsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                FilterChip(
+                    selected = activeFilter == ClientFilter.ALL,
+                    onClick = { activeFilter = ClientFilter.ALL },
+                    label = { Text(ClientFilter.ALL.label, fontSize = 11.sp, maxLines = 1) }
+                )
                 listOf(
-                    ClientFilter.ALL,
+                    ClientFilter.NO_PHONE to noPhoneCount,
+                    ClientFilter.NO_INSTITUTION to noInstCount,
+                    ClientFilter.NO_COURSE to noCourseCount
+                ).forEach { (filter, count) ->
+                    Box(modifier = Modifier.padding(top = 4.dp, end = 6.dp)) {
+                        FilterChip(
+                            selected = activeFilter == filter,
+                            onClick = { activeFilter = filter },
+                            label = { Text(filter.label, fontSize = 11.sp, maxLines = 1) }
+                        )
+                        if (count > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 6.dp, y = (-2).dp)
+                                    .height(18.dp)
+                                    .widthIn(min = 18.dp)
+                                    .background(
+                                        color = MaterialTheme.colorScheme.error,
+                                        shape = androidx.compose.foundation.shape.CircleShape
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = androidx.compose.foundation.shape.CircleShape
+                                    )
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = count.toString(),
+                                    color = MaterialTheme.colorScheme.onError,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                VerticalDivider(
+                    modifier = Modifier.height(22.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+                listOf(
                     ClientFilter.ACTIVE,
                     ClientFilter.INACTIVE,
                     ClientFilter.OWING,
@@ -426,22 +481,6 @@ fun ClientsScreen(
                         selected = activeFilter == filter,
                         onClick = { activeFilter = filter },
                         label = { Text(filter.label, fontSize = 11.sp, maxLines = 1) }
-                    )
-                }
-                VerticalDivider(
-                    modifier = Modifier.height(22.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-                listOf(
-                    ClientFilter.NO_PHONE to noPhoneCount,
-                    ClientFilter.NO_INSTITUTION to noInstCount,
-                    ClientFilter.NO_COURSE to noCourseCount
-                ).forEach { (filter, count) ->
-                    val label = if (count > 0) "${filter.label} ($count)" else filter.label
-                    FilterChip(
-                        selected = activeFilter == filter,
-                        onClick = { activeFilter = filter },
-                        label = { Text(label, fontSize = 11.sp, maxLines = 1) }
                     )
                 }
             }

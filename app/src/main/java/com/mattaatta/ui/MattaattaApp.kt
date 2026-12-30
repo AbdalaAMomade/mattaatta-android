@@ -1,5 +1,6 @@
 package com.mattaatta.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -14,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,35 +95,45 @@ fun MattaattaApp(
                 errorMessage = viewModel.lockErrorMessage
             )
         } else {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                bottomBar = {
-                    NavigationBar(
+            val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val items = if (viewModel.isOperatorMode) {
+                listOf(
+                    Triple(Screen.CLIENTS, Icons.Default.Person, "Clientes"),
+                    Triple(Screen.MESSAGES, Icons.Default.Email, "Mensagens"),
+                    Triple(Screen.REPORTS, Icons.AutoMirrored.Filled.List, "Relatórios"),
+                    Triple(Screen.SETTINGS, Icons.Default.Settings, "Definições")
+                )
+            } else {
+                listOf(
+                    Triple(Screen.CLIENTS, Icons.Default.Person, "Meu Perfil"),
+                    Triple(Screen.MESSAGES, Icons.Default.Email, "Mensagens"),
+                    Triple(Screen.REPORTS, Icons.AutoMirrored.Filled.List, "Relatório"),
+                    Triple(Screen.SETTINGS, Icons.Default.Settings, "Definições")
+                )
+            }
+            val undeliveredCount = if (viewModel.isOperatorMode) viewModel.getUndeliveredMessages().size else 0
+
+            val contentBody: @Composable () -> Unit = {
+                when (viewModel.currentScreen) {
+                    Screen.CLIENTS -> ClientsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick, onSpeak = onSpeak)
+                    Screen.MESSAGES -> MessagesScreen(viewModel = viewModel, onSpeak = onSpeak, onSpeakRepeated = onSpeakRepeated)
+                    Screen.REPORTS -> ReportsScreen(viewModel = viewModel)
+                    Screen.SETTINGS -> SettingsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick, onSpeakRepeated = onSpeakRepeated)
+                    Screen.CLIENT_DETAIL -> ClientDetailScreen(viewModel = viewModel, onSpeak = onSpeak)
+                }
+            }
+
+            if (isLandscape) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp
+                        windowInsets = NavigationRailDefaults.windowInsets
                     ) {
-                        val items = if (viewModel.isOperatorMode) {
-                            listOf(
-                                Triple(Screen.CLIENTS, Icons.Default.Person, "Clientes"),
-                                Triple(Screen.MESSAGES, Icons.Default.Email, "Mensagens"),
-                                Triple(Screen.REPORTS, Icons.AutoMirrored.Filled.List, "Relatórios"),
-                                Triple(Screen.SETTINGS, Icons.Default.Settings, "Definições")
-                            )
-                        } else {
-                            listOf(
-                                Triple(Screen.CLIENTS, Icons.Default.Person, "Meu Perfil"),
-                                Triple(Screen.MESSAGES, Icons.Default.Email, "Mensagens"),
-                                Triple(Screen.REPORTS, Icons.AutoMirrored.Filled.List, "Relatório"),
-                                Triple(Screen.SETTINGS, Icons.Default.Settings, "Definições")
-                            )
-                        }
-
-                        val undeliveredCount = if (viewModel.isOperatorMode) viewModel.getUndeliveredMessages().size else 0
-
+                        Spacer(modifier = Modifier.weight(1f))
                         for ((screen, icon, label) in items) {
                             val selected = viewModel.currentScreen == screen ||
                                 (screen == Screen.CLIENTS && viewModel.currentScreen == Screen.CLIENT_DETAIL)
-                            NavigationBarItem(
+                            NavigationRailItem(
                                 selected = selected,
                                 onClick = { viewModel.navigateTo(screen) },
                                 icon = {
@@ -150,7 +162,7 @@ fun MattaattaApp(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
-                                colors = NavigationBarItemDefaults.colors(
+                                colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
                                     indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
@@ -159,20 +171,85 @@ fun MattaattaApp(
                                 )
                             )
                         }
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    VerticalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    Scaffold(
+                        modifier = Modifier.weight(1f),
+                        containerColor = MaterialTheme.colorScheme.background,
+                        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Start)
+                        )
+                    ) { padding ->
+                        Box(
+                            modifier = Modifier
+                                .padding(padding)
+                                .consumeWindowInsets(padding)
+                        ) {
+                            contentBody()
+                        }
                     }
                 }
-            ) { padding ->
-                Box(
-                    modifier = Modifier
-                        .padding(padding)
-                        .consumeWindowInsets(padding)
-                ) {
-                    when (viewModel.currentScreen) {
-                        Screen.CLIENTS -> ClientsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick, onSpeak = onSpeak)
-                        Screen.MESSAGES -> MessagesScreen(viewModel = viewModel, onSpeak = onSpeak, onSpeakRepeated = onSpeakRepeated)
-                        Screen.REPORTS -> ReportsScreen(viewModel = viewModel)
-                        Screen.SETTINGS -> SettingsScreen(viewModel = viewModel, onScanQrClick = onScanQrClick, onSpeakRepeated = onSpeakRepeated)
-                        Screen.CLIENT_DETAIL -> ClientDetailScreen(viewModel = viewModel, onSpeak = onSpeak)
+            } else {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    bottomBar = {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 4.dp
+                        ) {
+                            for ((screen, icon, label) in items) {
+                                val selected = viewModel.currentScreen == screen ||
+                                    (screen == Screen.CLIENTS && viewModel.currentScreen == Screen.CLIENT_DETAIL)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { viewModel.navigateTo(screen) },
+                                    icon = {
+                                        BadgedBox(
+                                            badge = {
+                                                if (screen == Screen.MESSAGES && undeliveredCount > 0) {
+                                                    Badge(containerColor = MaterialTheme.colorScheme.error) {
+                                                        Text("$undeliveredCount", fontSize = 9.sp)
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
+                        }
+                    }
+                ) { padding ->
+                    Box(
+                        modifier = Modifier
+                            .padding(padding)
+                            .consumeWindowInsets(padding)
+                    ) {
+                        contentBody()
                     }
                 }
             }

@@ -715,7 +715,7 @@ fun ReportsScreen(
                 Tab(
                     selected = pagerState.currentPage == 2,
                     onClick = { coroutineScope.launch { pagerState.animateScrollToPage(2) } },
-                    text = { Text("Log de Atividades", maxLines = 1, fontSize = 12.sp) }
+                    text = { Text("Log", maxLines = 1, fontSize = 12.sp) }
                 )
             }
 
@@ -1336,7 +1336,13 @@ fun ClientSelfReportView(viewModel: MainViewModel) {
                         Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(20.dp))
                         Text("Meu Relatório Pessoal", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     }
-                    Text("Cliente: ${currentClient.name}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        text = currentClient.name,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     val dynamicYear = com.mattaatta.model.computeAcademicYearLabel(
                         viewModel.getClientExamDate(currentClient) ?: currentClient.examDate
                     )

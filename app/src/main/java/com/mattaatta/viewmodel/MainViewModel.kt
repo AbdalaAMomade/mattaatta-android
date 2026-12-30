@@ -192,6 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var clientChannelListener: ListenerRegistration? = null
     private var clientChannelDocListener: ListenerRegistration? = null
     private val inviteListeners = mutableMapOf<String, ListenerRegistration>()
+    private val operatorChannelStatusListeners = mutableMapOf<Int, ListenerRegistration>()
 
     private fun loadClientLinkFromPrefs(): ClientLink? {
         val json = prefs.getString("client_link_json", null) ?: return null
@@ -517,6 +518,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inviteListeners[invite.inviteId] = reg
     }
 
+    fun cancelPendingInvite(clientId: Int) {
+        val current = clients.find { it.id == clientId } ?: return
+        val inv = current.pendingInvite ?: return
+        inviteListeners.remove(inv.inviteId)?.remove()
+        FirebaseFirestore.getInstance().collection("invites").document(inv.inviteId).delete()
+        updateClient(current.copy(pendingInvite = null))
+        pairingStatusMessage = null
+        addLog("Convite de emparelhamento pendente cancelado para ${current.name}.")
+    }
+
     fun unlinkClientDevice(clientId: Int) {
         val current = clients.find { it.id == clientId } ?: return
         val firestore = FirebaseFirestore.getInstance()
@@ -582,6 +593,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        syncClientHeadsetStateToChannel(
+            connected = com.mattaatta.tts.HeadsetHelper.isHeadsetConnected(getApplication()),
+            channelId = link.channel
+        )
         clientChannelDocListener = channelRef.addSnapshotListener { snap, e ->
             if (e != null) {
                 Log.w("MainViewModel", "Client channel doc listener error (attempt=$attempt): ${e.code}")
@@ -3320,9 +3335,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun syncClientHeadsetStateToChannel(connected: Boolean, channelId: String? = null) {
+        val targetChannel = channelId ?: run {
+            if (isOperatorMode) return
+            clientLink?.channel
+        } ?: return
+        try {
+            if (FirebaseAuth.getInstance().currentUser == null) return
+            FirebaseFirestore.getInstance()
+                .collection("channels")
+                .document(targetChannel)
+                .update(
+                    mapOf(
+                        "earphoneConnected" to connected,
+                        "earphoneUpdatedAtMs" to System.currentTimeMillis()
+                    )
+                )
+                .addOnFailureListener { e ->
+                    Log.w("MainViewModel", "Failed syncing headset state to channel $targetChannel", e)
+                }
+        } catch (e: Exception) {
+            Log.w("MainViewModel", "Error syncing headset state", e)
+        }
+    }
+
+    fun startWatchingClientChannelStatus(clientId: Int) {
+        if (!isOperatorMode) return
+        stopWatchingClientChannelStatus(clientId)
+        val client = clients.find { it.id == clientId } ?: return
+        val channelId = client.link?.channel ?: return
+        if (FirebaseAuth.getInstance().currentUser?.takeIf { !it.isAnonymous } == null) return
+        val reg = FirebaseFirestore.getInstance()
+            .collection("channels")
+            .document(channelId)
+            .addSnapshotListener { snap, e ->
+                if (e != null || snap == null || !snap.exists()) return@addSnapshotListener
+                val remoteEarphone = snap.getBoolean("earphoneConnected") ?: return@addSnapshotListener
+                val current = clients.find { it.id == clientId } ?: return@addSnapshotListener
+                if (current.earphoneConnected != remoteEarphone) {
+                    val updated = current.copy(earphoneConnected = remoteEarphone)
+                    clients = clients.map { if (it.id == clientId) updated else it }
+                    viewModelScope.launch(Dispatchers.IO) {
+                        clientRepository.insertClient(updated)
+                    }
+                }
+            }
+        operatorChannelStatusListeners[clientId] = reg
+    }
+
+    fun stopWatchingClientChannelStatus(clientId: Int) {
+        operatorChannelStatusListeners.remove(clientId)?.remove()
+    }
+
     fun updateHeadsetConnection(connected: Boolean) {
         headsetConnected = connected
-        clients = clients.map { it.copy(earphoneConnected = connected) }
+        if (!isOperatorMode) {
+            clients = clients.map { it.copy(earphoneConnected = connected) }
+            syncClientHeadsetStateToChannel(connected)
+        }
         if (!connected && com.mattaatta.tts.TtsSpeaker.isSpeaking) {
             com.mattaatta.tts.TtsSpeaker.stop(clearPending = false)
         } else if (connected && !isOperatorMode) {
@@ -4323,15 +4393,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addLog("Modo de Aplicação alterado para: ${if (isOperatorMode) "Operador" else "Cliente"}")
     }
 
-    var missingPhoneReminderDays by mutableStateOf(3)
+    var missingPhoneReminderDays by mutableStateOf(
+        prefs.getInt(
+            com.mattaatta.worker.MissingPhoneReminderHelper.PREF_DAYS,
+            com.mattaatta.worker.MissingPhoneReminderHelper.DEFAULT_DAYS
+        )
+    )
         private set
 
+    var pendingOpenNoPhoneFilter by mutableStateOf(false)
+        private set
+
+    fun requestOpenNoPhoneFilter() {
+        navigateTo(Screen.CLIENTS)
+        pendingOpenNoPhoneFilter = true
+    }
+
+    fun consumeOpenNoPhoneFilter() {
+        pendingOpenNoPhoneFilter = false
+    }
+
     fun updateMissingPhoneReminderDays(days: Int) {
-        missingPhoneReminderDays = days
+        val normalized = if (days <= 0) 0 else com.mattaatta.worker.MissingPhoneReminderHelper.clampDays(days)
+        missingPhoneReminderDays = normalized
+        prefs.edit()
+            .putInt(com.mattaatta.worker.MissingPhoneReminderHelper.PREF_DAYS, normalized)
+            .apply()
+        val appContext = getApplication<Application>()
+        if (normalized > 0) {
+            com.mattaatta.worker.MissingPhoneReminderScheduler.schedule(appContext, normalized)
+            addLog("Lembrete de números pendentes ativado: a cada $normalized dia(s).")
+        } else {
+            com.mattaatta.worker.MissingPhoneReminderScheduler.cancel(appContext)
+            addLog("Lembrete de números pendentes desativado.")
+        }
     }
 
     fun getClientsWithoutPhone(): List<Client> {
-        return clients.filter { it.phones.isEmpty() }
+        return clients.filter { it.active && it.phones.isEmpty() }
     }
 
     fun getUndeliveredEncryptedMessages(): List<Message> {
