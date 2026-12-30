@@ -33,19 +33,22 @@ data class ClientEntity(
     val pendingInviteJson: String?,
     val paymentsJson: String?,
     val active: Boolean = true,
-    val email: String = ""
+    val email: String = "",
+    val courseAmountsJson: String = "{}"
 ) {
     fun toDomain(): Client {
         val gson = Gson()
         val phonesType = object : TypeToken<List<Phone>>() {}.type
         val listType = object : TypeToken<List<String>>() {}.type
         val paymentsType = object : TypeToken<List<PaymentInstallment>>() {}.type
+        val amountsMapType = object : TypeToken<Map<String, Double>>() {}.type
         val phonesList: List<Phone> = try { gson.fromJson(phonesJson, phonesType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val instList: List<String> = try { gson.fromJson(institutionsJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val coursesList: List<String> = try { gson.fromJson(coursesJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val courseKeysList: List<String> = try { gson.fromJson(courseKeysJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val discList: List<String> = try { gson.fromJson(disciplinesJson, listType) ?: emptyList() } catch (e: Exception) { emptyList() }
         val paymentsList: List<PaymentInstallment> = try { gson.fromJson(paymentsJson, paymentsType) ?: emptyList() } catch (e: Exception) { emptyList() }
+        val courseAmountsMap: Map<String, Double> = try { gson.fromJson(courseAmountsJson, amountsMapType) ?: emptyMap() } catch (e: Exception) { emptyMap() }
         val linkObj = linkJson?.let { try { gson.fromJson(it, ClientLink::class.java) } catch (e: Exception) { null } }
         val inviteObj = pendingInviteJson?.let { try { gson.fromJson(it, PendingInvite::class.java) } catch (e: Exception) { null } }
         val date = try { LocalDate.parse(examDateStr) } catch (e: Exception) { LocalDate.now() }
@@ -69,7 +72,8 @@ data class ClientEntity(
             link = linkObj,
             pendingInvite = inviteObj,
             active = active,
-            email = email
+            email = email,
+            courseAmounts = courseAmountsMap
         )
     }
 
@@ -95,7 +99,8 @@ data class ClientEntity(
                 pendingInviteJson = client.pendingInvite?.let { gson.toJson(it) },
                 paymentsJson = gson.toJson(client.payments),
                 active = client.active,
-                email = client.email
+                email = client.email,
+                courseAmountsJson = gson.toJson(client.courseAmounts)
             )
         }
     }
@@ -189,7 +194,7 @@ interface MessageDao {
     suspend fun deleteMessages(msgIds: List<String>)
 }
 
-@Database(entities = [ClientEntity::class, MessageEntity::class], version = 11, exportSchema = false)
+@Database(entities = [ClientEntity::class, MessageEntity::class], version = 12, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun clientDao(): ClientDao
     abstract fun messageDao(): MessageDao
@@ -278,6 +283,12 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_11_12 = object : androidx.room.migration.Migration(11, 12) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE clients ADD COLUMN courseAmountsJson TEXT NOT NULL DEFAULT '{}'")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -285,7 +296,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "mattaatta_database"
                 )
-                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                     .build()
                 INSTANCE = instance
                 instance

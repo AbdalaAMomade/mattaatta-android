@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -21,10 +22,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
@@ -244,6 +247,9 @@ fun ClientsScreen(
             viewModel.consumeOpenNoPhoneFilter()
         }
     }
+    LaunchedEffect(viewModel.isOperatorMode, viewModel.clients.map { it.id to it.link?.channel }) {
+        viewModel.syncOperatorChannelStatusListeners()
+    }
     var showAddDialog by remember { mutableStateOf(false) }
 
     var expandedCardId by remember { mutableStateOf<Int?>(null) }
@@ -446,21 +452,28 @@ fun ClientsScreen(
                                     .widthIn(min = 18.dp)
                                     .background(
                                         color = MaterialTheme.colorScheme.error,
-                                        shape = androidx.compose.foundation.shape.CircleShape
+                                        shape = CircleShape
                                     )
                                     .border(
                                         width = 1.dp,
                                         color = MaterialTheme.colorScheme.surface,
-                                        shape = androidx.compose.foundation.shape.CircleShape
+                                        shape = CircleShape
                                     )
-                                    .padding(horizontal = 4.dp),
+                                    .padding(horizontal = if (count >= 10) 4.dp else 0.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = count.toString(),
+                                    text = if (count > 99) "99+" else count.toString(),
                                     color = MaterialTheme.colorScheme.onError,
                                     fontSize = 10.sp,
+                                    lineHeight = 10.sp,
                                     fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    style = LocalTextStyle.current.copy(
+                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(
+                                            includeFontPadding = false
+                                        )
+                                    ),
                                     maxLines = 1
                                 )
                             }
@@ -572,14 +585,18 @@ fun ClientsScreen(
                                 items(clientList, key = { client -> "${inst}_${course}_${client.id}" }) { client ->
                                 val isExpanded = expandedCardId == client.id
 
-                                Surface(
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 12.dp, top = 2.dp, bottom = 2.dp)
-                                        .border(1.dp, theme.containerBorder.copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    shape = RoundedCornerShape(10.dp)
+                                        .padding(start = 12.dp, top = 4.dp, end = 4.dp, bottom = 2.dp)
                                 ) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(1.dp, theme.containerBorder.copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -717,25 +734,31 @@ fun ClientsScreen(
                                                 }
                                             }
 
+                                            val hasPerCourseAmounts = course != Client.NO_COURSE_LABEL && client.courseAmounts.isNotEmpty()
+                                            val cardDue = if (hasPerCourseAmounts) client.amountDueForCourse(inst, course) else client.amountDue
+                                            val cardPaid = if (hasPerCourseAmounts) client.paidForCourse(inst, course) else client.totalPaid
+                                            val cardOutstanding = maxOf(0.0, cardDue - cardPaid)
+                                            val cardIsPaid = cardOutstanding <= 0.001
+
                                             if (!isExpanded) {
-                                                val paidRatio = if (client.amountDue > 0.0) (client.totalPaid / client.amountDue).toFloat().coerceIn(0f, 1f) else 0f
+                                                val paidRatio = if (cardDue > 0.0) (cardPaid / cardDue).toFloat().coerceIn(0f, 1f) else 0f
                                                 val paidPercent = (paidRatio * 100).toInt()
                                                 LinearProgressIndicator(
                                                     progress = { paidRatio },
                                                     modifier = Modifier.fillMaxWidth().height(4.dp),
-                                                    color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                                    color = if (cardIsPaid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                                                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                                                 )
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
-                                                    Text(text = "Total: ${formatCurrency(client.amountDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text(text = "Total: ${formatCurrency(cardDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                     Text(text = "Pago: $paidPercent%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                                                     Text(
-                                                        text = if (client.isPaid()) "Pago" else "Falta: ${formatCurrency(client.outstanding(), viewModel.maskFinancialInfo)}",
+                                                        text = if (cardIsPaid) "Pago" else "Falta: ${formatCurrency(cardOutstanding, viewModel.maskFinancialInfo)}",
                                                         fontSize = 11.sp,
-                                                        color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                                                        color = if (cardIsPaid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 }
@@ -758,17 +781,17 @@ fun ClientsScreen(
                                                 }
 
                                                 Spacer(modifier = Modifier.height(2.dp))
-                                                val paidPercent = if (client.amountDue > 0.0) ((client.totalPaid / client.amountDue) * 100).toInt() else 0
+                                                val paidPercent = if (cardDue > 0.0) ((cardPaid / cardDue) * 100).toInt() else 0
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
-                                                    Text(text = "∑: ${formatCurrency(client.amountDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp)
+                                                    Text(text = "∑: ${formatCurrency(cardDue, viewModel.maskFinancialInfo)}", fontSize = 11.sp)
                                                     Text(text = "Pago: $paidPercent%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                                                     Text(
-                                                        text = "Resto: ${formatCurrency(client.outstanding(), viewModel.maskFinancialInfo)}",
+                                                        text = "Resto: ${formatCurrency(cardOutstanding, viewModel.maskFinancialInfo)}",
                                                         fontSize = 11.sp,
-                                                        color = if (client.isPaid()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                                        color = if (cardIsPaid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 }
@@ -790,6 +813,25 @@ fun ClientsScreen(
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+                                    }
+                                    if (client.link != null && client.earphoneConnected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 4.dp, y = (-4).dp)
+                                                .size(22.dp)
+                                                .background(Color(0xFF2E7D32), CircleShape)
+                                                .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Headset,
+                                                contentDescription = "Auricular conectado",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(13.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -1057,7 +1099,7 @@ fun ClientsScreen(
                     } else {
                         Modifier
                             .fillMaxWidth()
-                            .height(116.dp)
+                            .height(90.dp)
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                             .padding(4.dp)
                     }
@@ -1067,7 +1109,7 @@ fun ClientsScreen(
                                 text = "Selecione uma instituição para ver os cursos.",
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(6.dp)
+                                modifier = Modifier.padding(4.dp)
                             )
                         } else {
                             val courseScrollState = rememberScrollState()
@@ -1081,11 +1123,11 @@ fun ClientsScreen(
                                     val itemKey = "$inst::$course"
                                     val isSelected = selectedCourses[itemKey] == true
                                     Surface(
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).clickable { selectedCourses[itemKey] = !isSelected },
+                                        modifier = Modifier.fillMaxWidth().height(26.dp).clickable { selectedCourses[itemKey] = !isSelected },
                                         color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
@@ -1099,25 +1141,35 @@ fun ClientsScreen(
                     }
 
                     // Value Mode Radio Buttons (mutually exclusive)
-                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { sameValueForAllCourses = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .clickable { sameValueForAllCourses = true },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
                                 selected = sameValueForAllCourses,
-                                onClick = { sameValueForAllCourses = true }
+                                onClick = { sameValueForAllCourses = true },
+                                modifier = Modifier.size(24.dp).scale(0.85f)
                             )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text("Mesmo valor para todos cursos", fontSize = 11.sp)
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { sameValueForAllCourses = false },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .clickable { sameValueForAllCourses = false },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
                                 selected = !sameValueForAllCourses,
-                                onClick = { sameValueForAllCourses = false }
+                                onClick = { sameValueForAllCourses = false },
+                                modifier = Modifier.size(24.dp).scale(0.85f)
                             )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text("Valores diferentes para todos cursos", fontSize = 11.sp)
                         }
                     }
@@ -1261,7 +1313,9 @@ fun ClientsScreen(
                         val finalDue: Double
                         val initialPayments: List<PaymentInstallment>
                         val finalPaid: Double
+                        val finalCourseAmounts: Map<String, Double>
                         if (sameValueForAllCourses) {
+                            finalCourseAmounts = emptyMap()
                             finalDue = parseInputDigits(amountDueInputFormatted)
                             val paidAmt = parseInputDigits(amountPaidInputFormatted)
                             finalPaid = paidAmt
@@ -1271,12 +1325,14 @@ fun ClientsScreen(
                                         id = java.util.UUID.randomUUID().toString(),
                                         amount = paidAmt,
                                         timestamp = System.currentTimeMillis(),
-                                        comment = "Pagamento inicial"
+                                        comment = "Pagamento inicial",
+                                        courseKey = null
                                     )
                                 )
                             } else emptyList()
                         } else {
-                            finalDue = chosenCourseKeys.sumOf { parseInputDigits(perCourseDue[it] ?: "0") }
+                            finalCourseAmounts = chosenCourseKeys.associateWith { parseInputDigits(perCourseDue[it] ?: "0") }
+                            finalDue = finalCourseAmounts.values.sum()
                             initialPayments = chosenCourseKeys.mapNotNull { key ->
                                 val paidAmt = parseInputDigits(perCoursePaid[key] ?: "0")
                                 if (paidAmt > 0.0) {
@@ -1285,7 +1341,8 @@ fun ClientsScreen(
                                         id = java.util.UUID.randomUUID().toString(),
                                         amount = paidAmt,
                                         timestamp = System.currentTimeMillis(),
-                                        comment = "Pagamento inicial ($courseName)"
+                                        comment = "Pagamento inicial ($courseName)",
+                                        courseKey = key
                                     )
                                 } else null
                             }
@@ -1316,7 +1373,8 @@ fun ClientsScreen(
                                 phoneReachable = true,
                                 earphoneConnected = false,
                                 payments = initialPayments,
-                                email = emailInput.trim()
+                                email = emailInput.trim(),
+                                courseAmounts = finalCourseAmounts
                             )
                             viewModel.addClient(newClient)
                             showAddDialog = false
@@ -1366,6 +1424,7 @@ fun ClientsScreen(
 
         var paymentAmountFormatted by remember { mutableStateOf("") }
         var paymentCommentInput by remember { mutableStateOf("") }
+        var selectedPaymentCourseKey by remember { mutableStateOf<String?>(null) }
         var sendSmsReceipt by remember { mutableStateOf(false) } // Default false!
         var routeSimChecked by remember { mutableStateOf(true) } // Default true
         var routeAppDiretoChecked by remember { mutableStateOf(false) }
@@ -1799,6 +1858,19 @@ fun ClientsScreen(
                                                         }
                                                     }
                                                 }
+                                                val courseTag = p.courseKey?.let { key ->
+                                                    val cName = key.substringAfter("::")
+                                                    val iName = key.substringBefore("::")
+                                                    "$cName ($iName)"
+                                                } ?: if (currentClient.courseKeys.size > 1) "Distribuído igualmente" else null
+                                                if (courseTag != null) {
+                                                    Text(
+                                                        text = "📚 $courseTag",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
                                                 if (p.comment.isNotBlank()) {
                                                     Text("Obs: ${p.comment}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
@@ -1839,6 +1911,98 @@ fun ClientsScreen(
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.error
                             )
+                        }
+
+                        if (currentClient.courseKeys.size > 1) {
+                            var applyDropdownExpanded by remember { mutableStateOf(false) }
+                            val selectedLabel = selectedPaymentCourseKey?.let { key ->
+                                val cName = key.substringAfter("::")
+                                val iName = key.substringBefore("::")
+                                "$cName ($iName)"
+                            } ?: "Distribuir igualmente"
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Aplicar a:",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(36.dp)
+                                            .clickable { applyDropdownExpanded = true },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outline
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = selectedLabel,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Default.ArrowDropDown,
+                                                contentDescription = "Selecionar destino do pagamento",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = applyDropdownExpanded,
+                                        onDismissRequest = { applyDropdownExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Distribuir igualmente",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selectedPaymentCourseKey == null) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            },
+                                            onClick = {
+                                                selectedPaymentCourseKey = null
+                                                applyDropdownExpanded = false
+                                            }
+                                        )
+                                        currentClient.courseKeys.forEach { key ->
+                                            val cName = key.substringAfter("::")
+                                            val iName = key.substringBefore("::")
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "$cName ($iName)",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (selectedPaymentCourseKey == key) FontWeight.Bold else FontWeight.Normal
+                                                    )
+                                                },
+                                                onClick = {
+                                                    selectedPaymentCourseKey = key
+                                                    applyDropdownExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         OutlinedTextField(
@@ -1974,9 +2138,22 @@ fun ClientsScreen(
                                     if (routeAppDiretoChecked) selectedRoutes.add(Route.APP_DIRETO)
                                     if (routeGatewayChecked) selectedRoutes.add(Route.TWILIO)
 
-                                    viewModel.addClientPayment(currentClient.id, parsedAmount, paymentCommentInput, sendSmsReceipt, selectedRoutes)
+                                    val targetCourseKey = if (currentClient.courseKeys.size > 1) {
+                                        selectedPaymentCourseKey
+                                    } else {
+                                        currentClient.courseKeys.firstOrNull()
+                                    }
+                                    viewModel.addClientPayment(
+                                        clientId = currentClient.id,
+                                        amount = parsedAmount,
+                                        comment = paymentCommentInput,
+                                        sendSms = sendSmsReceipt,
+                                        routes = selectedRoutes,
+                                        courseKey = targetCourseKey
+                                    )
                                     paymentAmountFormatted = ""
                                     paymentCommentInput = ""
+                                    selectedPaymentCourseKey = null
                                 }
                             },
                             enabled = canRegisterFooter && parsedAmount > 0.0

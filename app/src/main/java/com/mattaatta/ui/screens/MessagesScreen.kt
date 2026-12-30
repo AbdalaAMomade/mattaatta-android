@@ -156,6 +156,7 @@ fun MessagesScreen(
     var messageTextInput by remember { mutableStateOf("") }
     var messageTextInputSecond by remember { mutableStateOf("") }
     var dateTimeInput by remember { mutableStateOf("15-06-2025 10:00") }
+    var showClearScheduleConfirmation by remember { mutableStateOf(false) }
 
     // Send options for 2 disciplines
     var showTwoDisciplineSendOptions by remember { mutableStateOf(false) }
@@ -1478,7 +1479,7 @@ fun MessagesScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 85.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                                 .padding(4.dp)
                         ) {
                             LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1529,7 +1530,7 @@ fun MessagesScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = discContainerMaxHeight)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                                 .padding(4.dp)
                         ) {
                             if (availableDiscOptions.isEmpty()) {
@@ -1586,7 +1587,7 @@ fun MessagesScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(max = 75.dp)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                                     .padding(2.dp)
                             ) {
                                 LazyColumn(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -1837,9 +1838,8 @@ fun MessagesScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         allRoutes.forEach { route ->
@@ -1854,12 +1854,64 @@ fun MessagesScreen(
 
                     // Schedule button strictly below the routes row
                     if (isScheduledFuture) {
-                        OutlinedButton(
-                            onClick = openFutureSchedulePicker,
-                            modifier = Modifier.fillMaxWidth().height(36.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text("Agendar / Data: $dateTimeInput", fontSize = 11.sp)
+                            Surface(
+                                modifier = Modifier.wrapContentWidth().height(38.dp),
+                                shape = RoundedCornerShape(19.dp),
+                                color = Color.Transparent,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxHeight(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(38.dp)
+                                            .fillMaxHeight()
+                                            .clickable {
+                                                dateTimeInput = ""
+                                                scheduleTimeError = null
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Limpar horário agendado",
+                                            tint = if (criteriaChosen && selectedCount > 0 && messageFilled) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    VerticalDivider(
+                                        modifier = Modifier.fillMaxHeight(0.6f),
+                                        thickness = 1.dp,
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .clickable { openFutureSchedulePicker() }
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Agendar / Data: $dateTimeInput",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     } else {
                         TextButton(
@@ -1937,10 +1989,10 @@ fun MessagesScreen(
                                 }
                             },
                             enabled = canSend,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                            modifier = Modifier.wrapContentWidth(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                         ) {
-                            Text("Enviar", maxLines = 1, fontSize = 11.sp)
+                            Text(if (isScheduledFuture) "Agendar" else "Enviar", maxLines = 1, fontSize = 11.sp)
                         }
                     }
                 }
@@ -2029,13 +2081,41 @@ fun MessagesScreen(
         )
     }
 
+    // Confirm clearing scheduled date/time
+    if (showClearScheduleConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearScheduleConfirmation = false },
+            title = { Text("Remover Data Agendada", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+            text = { Text("Deseja apagar a data e hora agendadas ($dateTimeInput)? O botão voltará para Enviar (envio imediato).", fontSize = 12.sp) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        dateTimeInput = ""
+                        showClearScheduleConfirmation = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Remover")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearScheduleConfirmation = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
     // Missing phone prompt dialog
     missingPhoneClientPrompt?.let { client ->
         var newNumber by remember { mutableStateOf("") }
         var newEncrypted by remember { mutableStateOf(false) }
 
         AlertDialog(
-            onDismissRequest = { missingPhoneClientPrompt = null },
+            onDismissRequest = {
+                missingPhoneClientPrompt = null
+                showCreateWizard = true
+            },
             title = { Text("Cliente Sem Número de Telemóvel", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2070,19 +2150,39 @@ fun MessagesScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { missingPhoneClientPrompt = null }) {
+                TextButton(onClick = {
+                    missingPhoneClientPrompt = null
+                    showCreateWizard = true
+                }) {
                     Text("Cancelar")
                 }
             }
         )
     }
 
-    // Send Confirmation Dialog
+    // Send / Schedule Confirmation Dialog
     if (showSendConfirmation) {
+        val isConfirmScheduledFuture = remember(dateTimeInput, showSendConfirmation) {
+            try {
+                val parsed = sdf.parse(dateTimeInput)
+                parsed != null && parsed.time > System.currentTimeMillis()
+            } catch (_: Exception) {
+                false
+            }
+        }
         AlertDialog(
             onDismissRequest = { showSendConfirmation = false },
-            title = { Text("Confirmar Envio", maxLines = 1) },
-            text = { Text("Enviar mensagem aos clientes selecionados?", maxLines = 2) },
+            title = { Text(if (isConfirmScheduledFuture) "Confirmar Agendamento" else "Confirmar Envio", maxLines = 1) },
+            text = {
+                Text(
+                    if (isConfirmScheduledFuture) {
+                        "Agendar mensagem para os clientes selecionados em $dateTimeInput?"
+                    } else {
+                        "Enviar mensagem aos clientes selecionados?"
+                    },
+                    maxLines = 2
+                )
+            },
             confirmButton = {
                 Button(onClick = {
                     val chosenInsts = viewModel.configuredInstitutions.filter { selectedInstitutions[it] == true }

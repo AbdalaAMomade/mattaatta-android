@@ -113,6 +113,7 @@ class ClientRepository(private val database: AppDatabase) {
             "examDate" to client.examDate.toString(),
             "amountDue" to client.amountDue,
             "amountPaid" to client.amountPaid,
+            "courseAmounts" to client.courseAmounts,
             "results" to client.results,
             "phoneReachable" to client.phoneReachable,
             "earphoneConnected" to client.earphoneConnected,
@@ -122,7 +123,8 @@ class ClientRepository(private val database: AppDatabase) {
                     "id" to it.id,
                     "amount" to it.amount,
                     "timestamp" to it.timestamp,
-                    "comment" to it.comment
+                    "comment" to it.comment,
+                    "courseKey" to it.courseKey
                 )
             },
             "link" to client.link?.let {
@@ -161,8 +163,15 @@ class ClientRepository(private val database: AppDatabase) {
                     val amt = (m["amount"] as? Number)?.toDouble() ?: return@mapNotNull null
                     val ts = (m["timestamp"] as? Number)?.toLong() ?: 0L
                     val comment = m["comment"] as? String ?: ""
-                    PaymentInstallment(pid, amt, ts, comment)
+                    val courseKey = m["courseKey"] as? String
+                    PaymentInstallment(pid, amt, ts, comment, courseKey)
                 }
+                val courseAmountsRaw = doc.get("courseAmounts") as? Map<*, *>
+                val courseAmounts = courseAmountsRaw?.entries?.mapNotNull { (k, v) ->
+                    val key = k as? String ?: return@mapNotNull null
+                    val amt = (v as? Number)?.toDouble() ?: return@mapNotNull null
+                    key to amt
+                }?.toMap() ?: emptyMap()
                 val linkMap = doc.get("link") as? Map<String, Any?>
                 val link = linkMap?.let {
                     ClientLink(
@@ -210,7 +219,8 @@ class ClientRepository(private val database: AppDatabase) {
                     pendingInvite = invite,
                     blocked = doc.getBoolean("blocked") ?: false,
                     active = doc.getBoolean("active") ?: true,
-                    email = doc.getString("email") ?: ""
+                    email = doc.getString("email") ?: "",
+                    courseAmounts = courseAmounts
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to parse client document ${doc.id}", e)

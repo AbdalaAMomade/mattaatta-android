@@ -79,6 +79,14 @@ class MainActivity : AppCompatActivity() {
                         viewModel.missingPhoneReminderDays
                     )
                 }
+                if (viewModel.isOperatorMode) {
+                    viewModel.scheduledMessages.forEach { sched ->
+                        if (sched.scheduledTimestamp > System.currentTimeMillis()) {
+                            com.mattaatta.worker.ScheduledMessageScheduler.schedule(applicationContext, sched)
+                        }
+                    }
+                    viewModel.checkAndDispatchDueScheduledMessages()
+                }
             }
 
             androidx.compose.runtime.LaunchedEffect(viewModel.clientKeepScreenOn, viewModel.isOperatorMode) {
@@ -140,6 +148,8 @@ class MainActivity : AppCompatActivity() {
         if (vm?.isOperatorMode != true) {
             com.mattaatta.service.SmsInboxObserver.scanOnce(this)
             vm?.refreshClientSmsInbox()
+        } else {
+            vm.checkAndDispatchDueScheduledMessages()
         }
         if (hasClientLink && vm?.isOperatorMode != true) {
             if (!com.mattaatta.service.ClientTtsListenerService.isRunning) {

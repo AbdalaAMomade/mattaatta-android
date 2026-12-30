@@ -3359,6 +3359,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun syncOperatorChannelStatusListeners() {
+        if (!isOperatorMode) return
+        if (FirebaseAuth.getInstance().currentUser?.takeIf { !it.isAnonymous } == null) return
+        val activeIds = clients.filter { it.link?.channel != null }.map { it.id }.toSet()
+        val staleIds = operatorChannelStatusListeners.keys.filter { it !in activeIds }
+        staleIds.forEach { stopWatchingClientChannelStatus(it) }
+        activeIds.forEach { id ->
+            if (!operatorChannelStatusListeners.containsKey(id)) {
+                startWatchingClientChannelStatus(id)
+            }
+        }
+    }
+
     fun startWatchingClientChannelStatus(clientId: Int) {
         if (!isOperatorMode) return
         stopWatchingClientChannelStatus(clientId)
@@ -3694,6 +3707,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteClient(clientId: Int) {
         val client = clients.find { it.id == clientId }
+        if (client != null && (client.link != null || client.pendingInvite != null)) {
+            unlinkClientDevice(clientId)
+        }
         clients = clients.filter { it.id != clientId }
         client?.let { addLog("Cliente eliminado: ${it.name}") }
         viewModelScope.launch(Dispatchers.IO) {
@@ -3712,7 +3728,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun addClientPayment(clientId: Int, amount: Double, comment: String = "", sendSms: Boolean = false, routes: List<Route> = listOf(Route.SIM)) {
+    fun addClientPayment(
+        clientId: Int,
+        amount: Double,
+        comment: String = "",
+        sendSms: Boolean = false,
+        routes: List<Route> = listOf(Route.SIM),
+        courseKey: String? = null
+    ) {
         val client = clients.find { it.id == clientId } ?: return
         val isRefund = !client.active
         val normalizedAmount = if (isRefund) {
@@ -3729,7 +3752,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             id = System.currentTimeMillis().toString(),
             amount = normalizedAmount,
             timestamp = System.currentTimeMillis(),
-            comment = comment
+            comment = comment,
+            courseKey = courseKey
         )
         val updatedPayments = client.payments + installment
         val newTotalPaid = maxOf(0.0, updatedPayments.sumOf { it.amount })
@@ -4326,6 +4350,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             scheduledMessages = scheduledMessages + sched
             saveScheduledToPrefs()
+            com.mattaatta.worker.ScheduledMessageScheduler.schedule(getApplication(), sched)
+            scheduleNextDueScheduledCheck()
         } else {
             val effectiveBatchId = batchId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
             val discList = discipline.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
@@ -4367,11 +4393,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         scheduledMessages = scheduledMessages.filter { it.id != scheduledId }
         saveScheduledToPrefs()
+        com.mattaatta.worker.ScheduledMessageScheduler.cancel(getApplication(), scheduledId)
+        scheduleNextDueScheduledCheck()
     }
 
     fun deleteScheduledMessage(scheduledId: String) {
         scheduledMessages = scheduledMessages.filter { it.id != scheduledId }
         saveScheduledToPrefs()
+        com.mattaatta.worker.ScheduledMessageScheduler.cancel(getApplication(), scheduledId)
+        scheduleNextDueScheduledCheck()
     }
 
     fun deleteScheduledMessages(scheduledIds: Set<String>) {
@@ -4380,8 +4410,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scheduledMessages = scheduledMessages.filterNot { it.id in scheduledIds }
         val removed = before - scheduledMessages.size
         if (removed > 0) {
+            scheduledIds.forEach { id ->
+                com.mattaatta.worker.ScheduledMessageScheduler.cancel(getApplication(), id)
+            }
             saveScheduledToPrefs()
+            scheduleNextDueScheduledCheck()
             addLog("$removed mensagem(ns) agendada(s) cancelada(s) e eliminada(s).")
+        }
+    }
+
+    private var scheduledCheckJob: kotlinx.coroutines.Job? = null
+
+    fun checkAndDispatchDueScheduledMessages() {
+        if (!isOperatorMode) return
+        // Re-sincroniza com prefs caso o ScheduledMessageWorker já tenha enviado alguma em segundo plano
+        val saved = loadScheduledFromPrefs()
+        if (saved.map { it.id }.toSet() != scheduledMessages.map { it.id }.toSet()) {
+            scheduledMessages = saved
+            viewModelScope.launch(Dispatchers.IO) {
+                val latestMsgs = messageRepository.getAllMessages()
+                withContext(Dispatchers.Main) {
+                    messages = latestMsgs
+                }
+            }
+        }
+        val now = System.currentTimeMillis()
+        val due = scheduledMessages.filter { it.scheduledTimestamp <= now }
+        due.forEach { sched ->
+            sendScheduledNow(sched.id)
+        }
+        scheduleNextDueScheduledCheck()
+    }
+
+    private fun scheduleNextDueScheduledCheck() {
+        scheduledCheckJob?.cancel()
+        if (!isOperatorMode || scheduledMessages.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val nextTs = scheduledMessages.minOfOrNull { it.scheduledTimestamp } ?: return
+        val delayMs = (nextTs - now).coerceIn(1_000L, 30_000L)
+        scheduledCheckJob = viewModelScope.launch {
+            delay(delayMs)
+            checkAndDispatchDueScheduledMessages()
         }
     }
 

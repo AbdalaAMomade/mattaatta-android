@@ -3,27 +3,17 @@ package com.mattaatta.ui.screens
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -31,14 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mattaatta.crypto.QrCodeGenerator
-import com.mattaatta.model.Route
-import com.mattaatta.model.RouteSelectionState
-import com.mattaatta.model.formatCurrency
 import com.mattaatta.viewmodel.MainViewModel
 import com.mattaatta.viewmodel.Screen
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,31 +40,8 @@ fun ClientDetailScreen(
         }
     }
 
-    var messageText by remember { mutableStateOf("") }
-    var showSendConfirmation by remember { mutableStateOf(false) }
-    var showEarphoneWarning by remember { mutableStateOf(false) }
-    var showSimConsentDialog by remember { mutableStateOf(false) }
     var showUnlinkConfirmation by remember { mutableStateOf(false) }
     var showRepairConfirmation by remember { mutableStateOf(false) }
-    val allRoutes = remember { listOf(Route.SIM, Route.APP_DIRETO, Route.TWILIO) }
-    val routeLabels = remember {
-        mapOf(
-            Route.SIM to "SIM",
-            Route.APP_DIRETO to "App",
-            Route.TWILIO to "Gateway"
-        )
-    }
-    val routeStates = remember {
-        mutableStateMapOf<Route, RouteSelectionState>().apply {
-            val saved = viewModel.lastRouteStates
-            allRoutes.forEach { r -> this[r] = saved[r] ?: RouteSelectionState.NONE }
-            if (values.all { it == RouteSelectionState.NONE }) {
-                this[Route.SIM] = RouteSelectionState.PLAIN
-            }
-        }
-    }
-
-    val clientMessages = viewModel.messages.filter { it.clientId == clientId }
 
     Scaffold { padding ->
         Column(
@@ -88,7 +49,6 @@ fun ClientDetailScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                .imePadding()
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -144,9 +104,14 @@ fun ClientDetailScreen(
                             } else {
                                 Text("Telemóvel: Nenhum registado", color = MaterialTheme.colorScheme.error)
                             }
+                            val isEarphoneConnected = client.link != null && client.earphoneConnected
                             Text(
-                                text = "Auricular Conectado: ${if (client.earphoneConnected) "Sim" else "Não (Necessário para ler mensagens)"}",
-                                color = if (client.earphoneConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                text = when {
+                                    client.link == null -> "Auricular Conectado: Não (não emparelhado)"
+                                    isEarphoneConnected -> "Auricular Conectado: Sim"
+                                    else -> "Auricular Conectado: Não (Necessário para ler mensagens)"
+                                },
+                                color = if (isEarphoneConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                             )
                         }
                     }
@@ -235,123 +200,6 @@ fun ClientDetailScreen(
                         }
                     }
                 }
-
-                item {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("Mensagens", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-
-                items(clientMessages) { msg ->
-                    val isEncrypted = viewModel.isEncryptedMessagePayload(msg.text) || msg.route == Route.DIRECT_ENCRYPTED
-                    val displayText = viewModel.decryptMessageText(msg.text, client.link?.key)
-                    val routeTag = when (msg.route) {
-                        Route.SIM -> "SIM"
-                        Route.APP_DIRETO -> "App"
-                        Route.DIRECT_ENCRYPTED -> "App 🔒"
-                        Route.TWILIO -> "Gateway"
-                        else -> msg.route.name
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (msg.sentByOperator) Arrangement.End else Arrangement.Start
-                    ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (msg.sentByOperator) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.widthIn(max = 280.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = if (isEncrypted && msg.route != Route.DIRECT_ENCRYPTED) "$routeTag 🔒" else routeTag,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = displayText,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                        fontSize = 13.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    IconButton(
-                                        onClick = {
-                                            if (client.earphoneConnected) {
-                                                onSpeak(displayText)
-                                            } else {
-                                                showEarphoneWarning = true
-                                            }
-                                        },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = "Ler por voz", modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                allRoutes.forEach { route ->
-                    val st = routeStates[route] ?: RouteSelectionState.NONE
-                    RouteChipWithLockBadge(
-                        label = routeLabels[route] ?: route.name,
-                        state = st,
-                        onClick = { routeStates[route] = st.next() }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 38.dp, max = 110.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.BottomStart
-                ) {
-                    if (messageText.isEmpty()) {
-                        Text("Escrever mensagem...", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), fontSize = 12.sp)
-                    }
-                    BasicTextField(
-                        value = messageText,
-                        onValueChange = { if (it.length <= 500) messageText = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                IconButton(
-                    onClick = {
-                        val anyRoute = routeStates.values.any { it != RouteSelectionState.NONE }
-                        if (messageText.isNotBlank() && anyRoute) {
-                            showSendConfirmation = true
-                        }
-                    },
-                    colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar", tint = MaterialTheme.colorScheme.onPrimary)
-                }
             }
         }
     }
@@ -398,96 +246,6 @@ fun ClientDetailScreen(
             dismissButton = {
                 TextButton(onClick = { showUnlinkConfirmation = false }) {
                     Text("Cancelar")
-                }
-            }
-        )
-    }
-
-    // Send confirmation dialog
-    if (showSendConfirmation) {
-        val chosenSummary = allRoutes.mapNotNull { r ->
-            when (routeStates[r] ?: RouteSelectionState.NONE) {
-                RouteSelectionState.NONE -> null
-                RouteSelectionState.PLAIN -> routeLabels[r] ?: r.name
-                RouteSelectionState.ENCRYPTED -> "${routeLabels[r] ?: r.name} 🔒"
-            }
-        }.joinToString(", ")
-        val twilioNeedsFallback = (routeStates[Route.TWILIO] ?: RouteSelectionState.NONE) != RouteSelectionState.NONE && !viewModel.twilioConfigured
-        AlertDialog(
-            onDismissRequest = { showSendConfirmation = false },
-            title = { Text("Confirmar Envio") },
-            text = { Text("Deseja enviar esta mensagem para ${client.name} via $chosenSummary?") },
-            confirmButton = {
-                Button(onClick = {
-                    showSendConfirmation = false
-                    viewModel.updateLastRouteStates(routeStates.toMap())
-                    if (twilioNeedsFallback) {
-                        showSimConsentDialog = true
-                    } else {
-                        allRoutes.forEach { r ->
-                            val st = routeStates[r] ?: RouteSelectionState.NONE
-                            if (st != RouteSelectionState.NONE) {
-                                viewModel.sendMessage(clientId, messageText, r, encrypt = (st == RouteSelectionState.ENCRYPTED))
-                            }
-                        }
-                        messageText = ""
-                    }
-                }) {
-                    Text("Confirmar e Enviar")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSendConfirmation = false }) {
-                    Text("Cancelar")
-                }
-            }
-        )
-    }
-
-    // SIM Consent Dialog when Twilio is not configured
-    if (showSimConsentDialog) {
-        val twilioEnc = routeStates[Route.TWILIO] == RouteSelectionState.ENCRYPTED
-        AlertDialog(
-            onDismissRequest = { showSimConsentDialog = false },
-            title = { Text("Consentimento de Envio via SIM Local") },
-            text = { Text("O serviço de envio de mensagens (Twilio) não está configurado nas definições. Deseja enviar esta mensagem através do SIM local?") },
-            confirmButton = {
-                Button(onClick = {
-                    val sentRoutes = mutableSetOf<Route>()
-                    allRoutes.forEach { r ->
-                        val st = routeStates[r] ?: RouteSelectionState.NONE
-                        if (st != RouteSelectionState.NONE) {
-                            val targetRoute = if (r == Route.TWILIO) Route.SIM else r
-                            val enc = if (r == Route.TWILIO) twilioEnc else (st == RouteSelectionState.ENCRYPTED)
-                            if (targetRoute !in sentRoutes) {
-                                sentRoutes.add(targetRoute)
-                                viewModel.sendMessage(clientId, messageText, targetRoute, encrypt = enc)
-                            }
-                        }
-                    }
-                    messageText = ""
-                    showSimConsentDialog = false
-                }) {
-                    Text("Consentir e Enviar")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSimConsentDialog = false }) {
-                    Text("Cancelar")
-                }
-            }
-        )
-    }
-
-    // Earphone warning dialog
-    if (showEarphoneWarning) {
-        AlertDialog(
-            onDismissRequest = { showEarphoneWarning = false },
-            title = { Text("Auricular Desconectado") },
-            text = { Text("As mensagens só podem ser lidas por voz (decifradas) se o auricular estiver ligado/conectado.") },
-            confirmButton = {
-                Button(onClick = { showEarphoneWarning = false }) {
-                    Text("OK")
                 }
             }
         )

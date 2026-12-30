@@ -113,7 +113,8 @@ data class PaymentInstallment(
     val id: String,
     val amount: Double,
     val timestamp: Long,
-    val comment: String = ""
+    val comment: String = "",
+    val courseKey: String? = null
 )
 
 data class LogEntry(
@@ -143,13 +144,35 @@ data class Client(
     val blocked: Boolean = false,
     val pairingSmsCode: String = "",
     val active: Boolean = true,
-    val email: String = ""
+    val email: String = "",
+    val courseAmounts: Map<String, Double> = emptyMap()
 ) {
     val totalPaid: Double get() = maxOf(0.0, if (payments.isNotEmpty()) payments.sumOf { it.amount } else amountPaid)
     fun anyEncrypted(): Boolean = phones.any { it.encrypted }
     fun outstanding(): Double = maxOf(0.0, amountDue - totalPaid)
     fun isPaid(): Boolean = outstanding() <= 0.001
     fun daysUntilExam(): Long = ChronoUnit.DAYS.between(LocalDate.now(), examDate)
+
+    fun amountDueForCourse(institution: String, course: String): Double {
+        val key = "$institution::$course"
+        courseAmounts[key]?.let { return it }
+        if (courseKeys.isNotEmpty()) return amountDue / courseKeys.size
+        return amountDue
+    }
+
+    fun paidForCourse(institution: String, course: String): Double {
+        val key = "$institution::$course"
+        if (payments.isEmpty()) {
+            return if (courseKeys.isNotEmpty()) amountPaid / courseKeys.size else amountPaid
+        }
+        val directPaid = payments.filter { it.courseKey == key }.sumOf { it.amount }
+        val sharedTotal = payments.filter { it.courseKey.isNullOrBlank() || it.courseKey !in courseKeys }.sumOf { it.amount }
+        val divisor = courseKeys.size.coerceAtLeast(1)
+        return maxOf(0.0, directPaid + (sharedTotal / divisor))
+    }
+
+    fun outstandingForCourse(institution: String, course: String): Double =
+        maxOf(0.0, amountDueForCourse(institution, course) - paidForCourse(institution, course))
 
     /**
      * Devolve apenas os cursos associados a [institution].
