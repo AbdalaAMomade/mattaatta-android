@@ -27,12 +27,14 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
@@ -766,17 +768,32 @@ fun ClientsScreen(
 
                                             if (isExpanded) {
                                                 if (client.email.isNotBlank()) {
-                                                    Text(text = "✉️ ${client.email}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Icon(Icons.Default.Email, contentDescription = "E-mail", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                                        Text(text = client.email, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
                                                 }
-                                                Text(text = "🏛️ $inst", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Icon(Icons.Default.AccountBalance, contentDescription = "Instituição", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                                    Text(text = inst, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
                                                 if (course == Client.NO_COURSE_LABEL) {
-                                                    Text(text = "📚 Sem curso associado", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Icon(Icons.Default.School, contentDescription = "Curso", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                                        Text(text = "Sem curso associado", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                                    }
                                                 } else {
-                                                    Text(text = "📚 $course", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Icon(Icons.Default.School, contentDescription = "Curso", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                                        Text(text = course, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
                                                     val displayDisciplines = client.disciplinesForCourse(inst, course, viewModel.institutionCourseDisciplines)
                                                         .ifEmpty { viewModel.getDisciplinesForCourse(inst, course) }
                                                     if (displayDisciplines.isNotEmpty()) {
-                                                        Text(text = "📖 ${displayDisciplines.joinToString(", ")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Disciplinas", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp).size(14.dp))
+                                                            Text(text = displayDisciplines.joinToString(", "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
                                                     }
                                                 }
 
@@ -809,7 +826,9 @@ fun ClientsScreen(
                                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                                         modifier = Modifier.height(26.dp)
                                                     ) {
-                                                        Text("💳 Gerir Pagamentos (${client.payments.size})", fontSize = 11.sp)
+                                                        Icon(Icons.Default.Payment, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text("Gerir Pagamentos (${client.payments.size})", fontSize = 11.sp)
                                                     }
                                                 }
                                             }
@@ -1063,7 +1082,7 @@ fun ClientsScreen(
 
                     // Institutions
                     Text("Instituições:", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    Box(modifier = Modifier.fillMaxWidth().heightIn(max = 90.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(4.dp)) {
+                    Box(modifier = Modifier.fillMaxWidth().heightIn(max = 90.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)).padding(4.dp)) {
                         LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             items(viewModel.configuredInstitutions) { inst ->
                                 val isSelected = selectedInstitutions[inst] == true
@@ -1094,13 +1113,13 @@ fun ClientsScreen(
                         Modifier
                             .fillMaxWidth()
                             .wrapContentHeight()
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                             .padding(4.dp)
                     } else {
                         Modifier
                             .fillMaxWidth()
                             .height(90.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                             .padding(4.dp)
                     }
                     Box(modifier = coursesBoxModifier) {
@@ -1175,18 +1194,28 @@ fun ClientsScreen(
                     }
 
                     val valuesEnabled = chosenCourseKeysList.isNotEmpty()
+                    val valueTextColor = if (valuesEnabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                    }
+                    val valueBorderColor = if (valuesEnabled) {
+                        MaterialTheme.colorScheme.outline
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
                     if (sameValueForAllCourses) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("∑", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                            Text("∑", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = valueTextColor)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(34.dp)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .border(1.dp, valueBorderColor, RoundedCornerShape(8.dp))
                                     .padding(horizontal = 8.dp),
                                 contentAlignment = Alignment.CenterStart
                             ) {
@@ -1197,20 +1226,20 @@ fun ClientsScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    cursorBrush = SolidColor(Color.White),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                     textStyle = LocalTextStyle.current.copy(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        color = valueTextColor
                                     )
                                 )
                             }
-                            Text("Pago:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("Pago:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = valueTextColor)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(34.dp)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .border(1.dp, valueBorderColor, RoundedCornerShape(8.dp))
                                     .padding(horizontal = 8.dp),
                                 contentAlignment = Alignment.CenterStart
                             ) {
@@ -1224,7 +1253,7 @@ fun ClientsScreen(
                                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                     textStyle = LocalTextStyle.current.copy(
                                         fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = valueTextColor
                                     )
                                 )
                             }
@@ -1249,12 +1278,12 @@ fun ClientsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text("∑", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                                        Text("∑", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(34.dp)
-                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                                                 .padding(horizontal = 8.dp),
                                             contentAlignment = Alignment.CenterStart
                                         ) {
@@ -1264,11 +1293,11 @@ fun ClientsScreen(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 singleLine = true,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                cursorBrush = SolidColor(Color.White),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                                 textStyle = LocalTextStyle.current.copy(
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color.White
+                                                    color = MaterialTheme.colorScheme.onSurface
                                                 )
                                             )
                                         }
@@ -1277,7 +1306,7 @@ fun ClientsScreen(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(34.dp)
-                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                                                 .padding(horizontal = 8.dp),
                                             contentAlignment = Alignment.CenterStart
                                         ) {
@@ -1998,6 +2027,49 @@ fun ClientsScreen(
                                                     selectedPaymentCourseKey = key
                                                     applyDropdownExpanded = false
                                                 }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Compact per-course remaining balance mini-summary
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    currentClient.courseKeys.forEach { key ->
+                                        val iName = key.substringBefore("::")
+                                        val cName = key.substringAfter("::")
+                                        val rem = currentClient.outstandingForCourse(iName, cName)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "$cName ($iName)",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (rem <= 0.001) "Pago" else "Falta: ${formatCurrency(rem, viewModel.maskFinancialInfo)}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (rem <= 0.001) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                                             )
                                         }
                                     }
