@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
@@ -255,8 +256,10 @@ fun ClientsScreen(
     var showAddDialog by remember { mutableStateOf(false) }
 
     var expandedCardId by remember { mutableStateOf<Int?>(null) }
-    var longClickedClient by remember { mutableStateOf<Int?>(null) }
-    var menuClientId by remember { mutableStateOf<Int?>(null) }
+    var menuCardKey by remember { mutableStateOf<String?>(null) }
+    var assignPlayerForClient by remember { mutableStateOf<Client?>(null) }
+    var viewAssignedPlayerDialog by remember { mutableStateOf<Pair<Client, com.mattaatta.model.Player>?>(null) }
+    var assignPlayerFeedback by remember { mutableStateOf<String?>(null) }
 
     var clientToDelete by remember { mutableStateOf<Client?>(null) }
     var clientInUseWarning by remember { mutableStateOf<Client?>(null) }
@@ -602,14 +605,9 @@ fun ClientsScreen(
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .combinedClickable(
-                                                onClick = {
-                                                    expandedCardId = if (isExpanded) null else client.id
-                                                },
-                                                onLongClick = {
-                                                    longClickedClient = if (longClickedClient == client.id) null else client.id
-                                                }
-                                            ),
+                                            .clickable {
+                                                expandedCardId = if (isExpanded) null else client.id
+                                            },
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                         elevation = CardDefaults.cardElevation(2.dp)
                                     ) {
@@ -644,93 +642,108 @@ fun ClientsScreen(
                                                 }
 
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    if (longClickedClient == client.id) {
+                                                    val thisMenuKey = "$inst::$course::${client.id}"
+                                                    Icon(
+                                                        imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                        contentDescription = "Expandir/Colapsar",
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Box {
                                                         IconButton(
-                                                            onClick = {
-                                                                clientToEdit = client
-                                                                longClickedClient = null
-                                                            },
+                                                            onClick = { menuCardKey = if (menuCardKey == thisMenuKey) null else thisMenuKey },
                                                             modifier = Modifier.size(32.dp)
                                                         ) {
-                                                            Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                                            Icon(Icons.Default.MoreVert, contentDescription = "Ações", modifier = Modifier.size(18.dp))
                                                         }
-                                                        IconButton(
-                                                            onClick = {
-                                                                if (client.totalPaid > 0.0) {
-                                                                    clientInUseWarning = client
-                                                                } else {
-                                                                    clientToDelete = client
+                                                        DropdownMenu(
+                                                            expanded = menuCardKey == thisMenuKey,
+                                                            onDismissRequest = { menuCardKey = null }
+                                                        ) {
+                                                            DropdownMenuItem(
+                                                                modifier = Modifier.height(38.dp),
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                                leadingIcon = {
+                                                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                                                },
+                                                                text = { Text("Detalhes e Mensagens", fontSize = 13.sp) },
+                                                                onClick = {
+                                                                    menuCardKey = null
+                                                                    viewModel.navigateTo(Screen.CLIENT_DETAIL, client.id)
                                                                 }
-                                                                longClickedClient = null
-                                                            },
-                                                            modifier = Modifier.size(32.dp)
-                                                        ) {
-                                                            Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                                                        }
-                                                    } else {
-                                                        Icon(
-                                                            imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                                            contentDescription = "Expandir/Colapsar",
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                        Box {
-                                                            IconButton(
-                                                                onClick = { menuClientId = if (menuClientId == client.id) null else client.id },
-                                                                modifier = Modifier.size(32.dp)
-                                                            ) {
-                                                                Icon(Icons.Default.MoreVert, contentDescription = "Ações", modifier = Modifier.size(18.dp))
-                                                            }
-                                                            DropdownMenu(
-                                                                expanded = menuClientId == client.id,
-                                                                onDismissRequest = { menuClientId = null }
-                                                            ) {
-                                                                DropdownMenuItem(
-                                                                    text = { Text("Detalhes e Mensagens") },
-                                                                    onClick = {
-                                                                        menuClientId = null
-                                                                        viewModel.navigateTo(Screen.CLIENT_DETAIL, client.id)
-                                                                    }
-                                                                )
-                                                                DropdownMenuItem(
-                                                                    text = { Text("Gerir Pagamentos") },
-                                                                    onClick = {
-                                                                        menuClientId = null
-                                                                        clientPaymentsDialog = client
-                                                                    }
-                                                                )
-                                                                DropdownMenuItem(
-                                                                    text = { Text("Editar Dados") },
-                                                                    onClick = {
-                                                                        menuClientId = null
-                                                                        clientToEdit = client
-                                                                    }
-                                                                )
-                                                                DropdownMenuItem(
-                                                                    text = { Text("Convite de Atualização (24h)") },
-                                                                    onClick = {
-                                                                        menuClientId = null
-                                                                        viewModel.generateProfileIntakeInvite(client.id) { ok, result ->
-                                                                            if (ok && result != null) {
-                                                                                intakeInviteDialogClientName = client.name
-                                                                                intakeInviteDialogUri = result
-                                                                            } else {
-                                                                                profileRequestActionFeedback = result ?: "Erro ao gerar convite."
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                )
-                                                                DropdownMenuItem(
-                                                                    text = { Text("Apagar Cliente", color = MaterialTheme.colorScheme.error) },
-                                                                    onClick = {
-                                                                        menuClientId = null
-                                                                        if (client.totalPaid > 0.0) {
-                                                                            clientInUseWarning = client
+                                                            )
+                                                            DropdownMenuItem(
+                                                                modifier = Modifier.height(38.dp),
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                                leadingIcon = {
+                                                                    Icon(Icons.Default.Payment, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                                                },
+                                                                text = { Text("Gerir Pagamentos", fontSize = 13.sp) },
+                                                                onClick = {
+                                                                    menuCardKey = null
+                                                                    clientPaymentsDialog = client
+                                                                }
+                                                            )
+                                                            DropdownMenuItem(
+                                                                modifier = Modifier.height(38.dp),
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                                leadingIcon = {
+                                                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                                                },
+                                                                text = { Text("Editar Dados", fontSize = 13.sp) },
+                                                                onClick = {
+                                                                    menuCardKey = null
+                                                                    clientToEdit = client
+                                                                }
+                                                            )
+                                                            DropdownMenuItem(
+                                                                modifier = Modifier.height(38.dp),
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                                leadingIcon = {
+                                                                    Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
+                                                                },
+                                                                text = { Text("Atribuir Jogador", fontSize = 13.sp) },
+                                                                onClick = {
+                                                                    menuCardKey = null
+                                                                    assignPlayerFeedback = null
+                                                                    assignPlayerForClient = client
+                                                                }
+                                                            )
+                                                            DropdownMenuItem(
+                                                                modifier = Modifier.height(38.dp),
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                                leadingIcon = {
+                                                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
+                                                                },
+                                                                text = { Text("Convite de Atualização (24h)", fontSize = 13.sp) },
+                                                                onClick = {
+                                                                    menuCardKey = null
+                                                                    viewModel.generateProfileIntakeInvite(client.id) { ok, result ->
+                                                                        if (ok && result != null) {
+                                                                            intakeInviteDialogClientName = client.name
+                                                                            intakeInviteDialogUri = result
                                                                         } else {
-                                                                            clientToDelete = client
+                                                                            profileRequestActionFeedback = result ?: "Erro ao gerar convite."
                                                                         }
                                                                     }
-                                                                )
-                                                            }
+                                                                }
+                                                            )
+                                                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                                            DropdownMenuItem(
+                                                                modifier = Modifier.height(38.dp),
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                                leadingIcon = {
+                                                                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                                                                },
+                                                                text = { Text("Apagar Cliente", fontSize = 13.sp, color = MaterialTheme.colorScheme.error) },
+                                                                onClick = {
+                                                                    menuCardKey = null
+                                                                    if (client.totalPaid > 0.0) {
+                                                                        clientInUseWarning = client
+                                                                    } else {
+                                                                        clientToDelete = client
+                                                                    }
+                                                                }
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -835,22 +848,51 @@ fun ClientsScreen(
                                         }
                                     }
                                     }
-                                    if (client.link != null && client.earphoneConnected) {
-                                        Box(
+                                    val assignedPlayer = viewModel.getPlayerById(client.playerId)
+                                    val showEarphoneBadge = client.link != null && client.earphoneConnected
+                                    if (showEarphoneBadge || assignedPlayer != null) {
+                                        Row(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .offset(x = 4.dp, y = (-4).dp)
-                                                .size(22.dp)
-                                                .background(Color(0xFF2E7D32), CircleShape)
-                                                .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                                            contentAlignment = Alignment.Center
+                                                .offset(x = 4.dp, y = (-4).dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Headset,
-                                                contentDescription = "Auricular conectado",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(13.dp)
-                                            )
+                                            if (assignedPlayer != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .background(MaterialTheme.colorScheme.secondary, CircleShape)
+                                                        .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                                        .clickable {
+                                                            viewAssignedPlayerDialog = client to assignedPlayer
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Person,
+                                                        contentDescription = "Jogador: ${assignedPlayer.name}",
+                                                        tint = MaterialTheme.colorScheme.onSecondary,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (showEarphoneBadge) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .background(Color(0xFF2E7D32), CircleShape)
+                                                        .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Headset,
+                                                        contentDescription = "Auricular conectado",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -882,6 +924,7 @@ fun ClientsScreen(
     if (showAddDialog) {
         var name by remember { mutableStateOf("") }
         var emailInput by remember { mutableStateOf("") }
+        var selectedGender by remember { mutableStateOf("") }
         val addedPhones = remember { mutableStateListOf<PhoneEntry>() }
         var showNewNumberInput by remember { mutableStateOf(false) }
         var newNumberInput by remember { mutableStateOf("") }
@@ -966,6 +1009,25 @@ fun ClientsScreen(
                             singleLine = true,
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Género *:", fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        FilterChip(
+                            selected = selectedGender == com.mattaatta.model.GenderValues.FEMALE,
+                            onClick = { selectedGender = com.mattaatta.model.GenderValues.FEMALE },
+                            label = { Text("Feminino", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = selectedGender == com.mattaatta.model.GenderValues.MALE,
+                            onClick = { selectedGender = com.mattaatta.model.GenderValues.MALE },
+                            label = { Text("Masculino", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
 
@@ -1159,38 +1221,26 @@ fun ClientsScreen(
                         }
                     }
 
-                    // Value Mode Radio Buttons (mutually exclusive)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(28.dp)
-                                .clickable { sameValueForAllCourses = true },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = sameValueForAllCourses,
-                                onClick = { sameValueForAllCourses = true },
-                                modifier = Modifier.size(24.dp).scale(0.85f)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Mesmo valor para todos cursos", fontSize = 11.sp)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(28.dp)
-                                .clickable { sameValueForAllCourses = false },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = !sameValueForAllCourses,
-                                onClick = { sameValueForAllCourses = false },
-                                modifier = Modifier.size(24.dp).scale(0.85f)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Valores diferentes para todos cursos", fontSize = 11.sp)
-                        }
+                    // Value Mode Switch
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (sameValueForAllCourses) {
+                                "Mesmo valor para todos os cursos"
+                            } else {
+                                "Valores diferentes por curso"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = sameValueForAllCourses,
+                            onCheckedChange = { sameValueForAllCourses = it }
+                        )
                     }
 
                     val valuesEnabled = chosenCourseKeysList.isNotEmpty()
@@ -1379,6 +1429,8 @@ fun ClientsScreen(
                         }
                         if (name.isBlank()) {
                             errorMessage = "Preencha o nome do cliente."
+                        } else if (!com.mattaatta.model.GenderValues.isValid(selectedGender)) {
+                            errorMessage = "Selecione o género do cliente (Feminino ou Masculino)."
                         } else if (!com.mattaatta.model.isValidOptionalEmail(emailInput)) {
                             errorMessage = "E-mail inválido."
                         } else if (chosenInstsList.isEmpty()) {
@@ -1403,7 +1455,8 @@ fun ClientsScreen(
                                 earphoneConnected = false,
                                 payments = initialPayments,
                                 email = emailInput.trim(),
-                                courseAmounts = finalCourseAmounts
+                                courseAmounts = finalCourseAmounts,
+                                gender = selectedGender
                             )
                             viewModel.addClient(newClient)
                             showAddDialog = false
@@ -2363,6 +2416,7 @@ fun ClientsScreen(
 
         var editedActive by remember(client.id) { mutableStateOf(client.active) }
         var editedEmail by remember(client.id) { mutableStateOf(client.email) }
+        var editedGender by remember(client.id) { mutableStateOf(client.gender) }
         AlertDialog(
             onDismissRequest = { clientToEdit = null },
             title = { Text("Editar dados do cliente", maxLines = 1, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
@@ -2425,6 +2479,55 @@ fun ClientsScreen(
                             checked = editedActive,
                             onCheckedChange = { editedActive = it }
                         )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Género *:", fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        FilterChip(
+                            selected = editedGender == com.mattaatta.model.GenderValues.FEMALE,
+                            onClick = { editedGender = com.mattaatta.model.GenderValues.FEMALE },
+                            label = { Text("Feminino", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = editedGender == com.mattaatta.model.GenderValues.MALE,
+                            onClick = { editedGender = com.mattaatta.model.GenderValues.MALE },
+                            label = { Text("Masculino", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val liveEditClient = viewModel.clients.firstOrNull { it.id == client.id } ?: client
+                    val editAssignedPlayer = viewModel.getPlayerById(liveEditClient.playerId)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Jogador (Tutor)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = editAssignedPlayer?.let {
+                                    if (it.phone.isNotBlank()) "${it.name} (${it.phone})" else it.name
+                                } ?: "Nenhum jogador atribuído",
+                                fontSize = 10.sp,
+                                color = if (editAssignedPlayer != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                assignPlayerFeedback = null
+                                assignPlayerForClient = liveEditClient
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(if (editAssignedPlayer != null) "Alterar" else "Atribuir", fontSize = 11.sp)
+                        }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
 
@@ -2848,6 +2951,14 @@ fun ClientsScreen(
 
                         val parsedAmount = parseInputDigits(editedAmountDueFormatted)
 
+                        val assignedPlayer = viewModel.getPlayerById(client.playerId)
+                        val keepPlayerId = if (assignedPlayer != null &&
+                            com.mattaatta.model.PlayerAssignmentHelper.isGenderCompatible(editedGender, assignedPlayer.gender)
+                        ) {
+                            client.playerId
+                        } else {
+                            null
+                        }
                         val updated = client.copy(
                             name = editedName,
                             phones = phoneList.toList(),
@@ -2857,7 +2968,9 @@ fun ClientsScreen(
                             disciplines = newDiscs,
                             amountDue = if (parsedAmount > 0.0) parsedAmount else client.amountDue,
                             active = editedActive,
-                            email = if (com.mattaatta.model.isValidOptionalEmail(editedEmail)) editedEmail.trim() else client.email
+                            email = if (com.mattaatta.model.isValidOptionalEmail(editedEmail)) editedEmail.trim() else client.email,
+                            gender = editedGender,
+                            playerId = keepPlayerId
                         )
                         viewModel.updateClient(updated)
                         clientToEdit = null
@@ -2897,6 +3010,169 @@ fun ClientsScreen(
     }
 
     // Operator Dialog: Generated single-use 24h Intake Invite
+    viewAssignedPlayerDialog?.let { (client, player) ->
+        AlertDialog(
+            onDismissRequest = { viewAssignedPlayerDialog = null },
+            title = { Text("Jogador Atribuído", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Cliente: ${client.name}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HorizontalDivider()
+                    Text(player.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                    Text(
+                        "Género: ${com.mattaatta.model.GenderValues.label(player.gender)}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (player.phone.isNotBlank()) {
+                        Text("📞 ${player.phone}", fontSize = 13.sp)
+                    } else {
+                        Text("Sem telefone registado.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewAssignedPlayerDialog = null
+                    assignPlayerFeedback = null
+                    assignPlayerForClient = client
+                }) {
+                    Text("Alterar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewAssignedPlayerDialog = null }) {
+                    Text("Fechar")
+                }
+            }
+        )
+    }
+
+    assignPlayerForClient?.let { targetClient ->
+        AlertDialog(
+            onDismissRequest = {
+                assignPlayerForClient = null
+                assignPlayerFeedback = null
+            },
+            title = { Text("Atribuir Jogador", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Cliente: ${targetClient.name}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    assignPlayerFeedback?.let { msg ->
+                        Text(msg, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                    val clientHasValidGender = com.mattaatta.model.GenderValues.isValid(targetClient.gender)
+                    val compatiblePlayers = if (clientHasValidGender) {
+                        viewModel.players.filter {
+                            com.mattaatta.model.PlayerAssignmentHelper.isGenderCompatible(targetClient.gender, it.gender)
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    if (!clientHasValidGender) {
+                        Text(
+                            "Defina primeiro o género do cliente (Feminino ou Masculino) em Editar Dados antes de atribuir um jogador.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else if (compatiblePlayers.isEmpty()) {
+                        Text(
+                            "Nenhum jogador do género ${com.mattaatta.model.GenderValues.label(targetClient.gender)} disponível. Adicione em Definições → Gestão de Jogadores.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        compatiblePlayers.forEach { player ->
+                            val isCurrent = targetClient.playerId == player.id
+                            val conflict = if (!isCurrent) viewModel.findPlayerConflict(targetClient, player.id) else null
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = conflict == null) {
+                                        viewModel.assignPlayerToClient(targetClient.id, player.id) { ok, msg ->
+                                            if (ok) {
+                                                assignPlayerForClient = null
+                                                assignPlayerFeedback = null
+                                            } else {
+                                                assignPlayerFeedback = msg
+                                            }
+                                        }
+                                    },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = when {
+                                        isCurrent -> MaterialTheme.colorScheme.secondaryContainer
+                                        conflict != null -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(player.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        if (player.phone.isNotBlank()) {
+                                            Text("📞 ${player.phone}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (conflict != null) {
+                                            Text(
+                                                "Conflito: já tutela ${conflict.first.name} (${conflict.second})",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                    if (isCurrent) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Atual",
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (targetClient.playerId != null) {
+                    TextButton(onClick = {
+                        viewModel.assignPlayerToClient(targetClient.id, null)
+                        assignPlayerForClient = null
+                        assignPlayerFeedback = null
+                    }) {
+                        Text("Remover Jogador", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    assignPlayerForClient = null
+                    assignPlayerFeedback = null
+                }) {
+                    Text("Fechar")
+                }
+            }
+        )
+    }
+
     intakeInviteDialogUri?.let { uri ->
         AlertDialog(
             onDismissRequest = { intakeInviteDialogUri = null },

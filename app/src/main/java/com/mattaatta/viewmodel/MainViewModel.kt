@@ -1320,6 +1320,122 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return try { gson.fromJson(json, type) ?: emptyList() } catch (e: Exception) { emptyList() }
     }
 
+    var players by mutableStateOf<List<com.mattaatta.model.Player>>(loadPlayersFromPrefs())
+        private set
+
+    private fun savePlayersToPrefs() {
+        try {
+            prefs.edit().putString("saved_players_json", gson.toJson(players)).apply()
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to save players to prefs", e)
+        }
+    }
+
+    private fun loadPlayersFromPrefs(): List<com.mattaatta.model.Player> {
+        val json = prefs.getString("saved_players_json", null) ?: return emptyList()
+        val type = object : TypeToken<List<com.mattaatta.model.Player>>() {}.type
+        return try { gson.fromJson(json, type) ?: emptyList() } catch (e: Exception) { emptyList() }
+    }
+
+    fun getPlayerById(playerId: String?): com.mattaatta.model.Player? {
+        if (playerId.isNullOrBlank()) return null
+        return players.firstOrNull { it.id == playerId }
+    }
+
+    fun addPlayer(name: String, phone: String, gender: String): Boolean {
+        val cleanName = name.trim()
+        if (cleanName.isBlank() || !com.mattaatta.model.GenderValues.isValid(gender)) return false
+        val newPlayer = com.mattaatta.model.Player(
+            id = UUID.randomUUID().toString(),
+            name = cleanName,
+            phone = phone.trim(),
+            gender = gender
+        )
+        players = players + newPlayer
+        savePlayersToPrefs()
+        addLog("Jogador adicionado: $cleanName (${com.mattaatta.model.GenderValues.label(gender)})")
+        return true
+    }
+
+    fun updatePlayer(playerId: String, name: String, phone: String, gender: String): Boolean {
+        val cleanName = name.trim()
+        if (cleanName.isBlank() || !com.mattaatta.model.GenderValues.isValid(gender)) return false
+        players = players.map {
+            if (it.id == playerId) it.copy(name = cleanName, phone = phone.trim(), gender = gender) else it
+        }
+        savePlayersToPrefs()
+        // Desassocia automaticamente clientes cujo género deixou de ser compatível
+        clients.filter { it.playerId == playerId && !com.mattaatta.model.PlayerAssignmentHelper.isGenderCompatible(it.gender, gender) }
+            .forEach { client ->
+                updateClient(client.copy(playerId = null))
+                addLog("Jogador $cleanName desassociado de ${client.name} por incompatibilidade de género.")
+            }
+        addLog("Jogador atualizado: $cleanName")
+        return true
+    }
+
+    fun deletePlayer(playerId: String) {
+        val removed = players.firstOrNull { it.id == playerId } ?: return
+        players = players.filterNot { it.id == playerId }
+        savePlayersToPrefs()
+        clients.filter { it.playerId == playerId }.forEach { client ->
+            updateClient(client.copy(playerId = null))
+        }
+        addLog("Jogador removido: ${removed.name}")
+    }
+
+    fun findPlayerConflict(targetClient: Client, playerId: String): Pair<Client, String>? {
+        return com.mattaatta.model.PlayerAssignmentHelper.findScheduleConflict(
+            targetClient = targetClient,
+            playerId = playerId,
+            allClients = clients,
+            institutionCourses = institutionCourses,
+            disciplineSchedules = disciplineSchedules
+        )
+    }
+
+    fun assignPlayerToClient(
+        clientId: Int,
+        playerId: String?,
+        onResult: ((Boolean, String?) -> Unit)? = null
+    ) {
+        val client = clients.firstOrNull { it.id == clientId } ?: run {
+            onResult?.invoke(false, "Cliente não encontrado.")
+            return
+        }
+        if (playerId == null) {
+            updateClient(client.copy(playerId = null))
+            addLog("Jogador desassociado do cliente ${client.name}.")
+            onResult?.invoke(true, "Jogador removido do cliente.")
+            return
+        }
+        val player = getPlayerById(playerId) ?: run {
+            onResult?.invoke(false, "Jogador não encontrado.")
+            return
+        }
+        if (!com.mattaatta.model.PlayerAssignmentHelper.isGenderCompatible(client.gender, player.gender)) {
+            val msg = if (!com.mattaatta.model.GenderValues.isValid(client.gender) || !com.mattaatta.model.GenderValues.isValid(player.gender)) {
+                "Defina o género do cliente e do jogador antes de associar."
+            } else {
+                "Incompatibilidade de género: apenas jogadores do mesmo género podem tutelar este cliente."
+            }
+            addLog(msg)
+            onResult?.invoke(false, msg)
+            return
+        }
+        val conflict = findPlayerConflict(client, playerId)
+        if (conflict != null) {
+            val (otherClient, schedule) = conflict
+            val msg = "Conflito de horário: ${player.name} já tutela ${otherClient.name} em $schedule."
+            addLog(msg)
+            onResult?.invoke(false, msg)
+            return
+        }
+        updateClient(client.copy(playerId = playerId))
+        addLog("Jogador ${player.name} atribuído a ${client.name}.")
+        onResult?.invoke(true, "Jogador ${player.name} atribuído a ${client.name}.")
+    }
+
     var favoriteRoutes by mutableStateOf<Set<Route>>(setOf(Route.SIM))
         private set
 
@@ -3677,9 +3793,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scheduleChangeTriggeredBackup()
     }
 
+    data class PendingAutoSendPrompt(
+        val clientId: Int,
+        val clientName: String,
+        val reasonText: String,
+        val messageIds: List<String>
+    )
+
+    var pendingAutoSendPrompt by mutableStateOf<PendingAutoSendPrompt?>(null)
+        private set
+
+    fun confirmAutoSendPendingForClient() {
+        val prompt = pendingAutoSendPrompt ?: return
+        pendingAutoSendPrompt = null
+        resendUndeliveredMessages(clientId = prompt.clientId)
+    }
+
+    fun dismissAutoSendPendingPrompt() {
+        pendingAutoSendPrompt = null
+    }
+
+    fun createPendingMessagesForNoPhone(
+        clientIds: List<Int>,
+        text: String,
+        scheduledTimestamp: Long,
+        institutions: List<String>,
+        discipline: String,
+        routes: List<Route>,
+        encrypt: Boolean,
+        batchId: String = java.util.UUID.randomUUID().toString()
+    ) {
+        if (clientIds.isEmpty()) return
+        val chosenRoutes = routes.distinct().ifEmpty { listOf(Route.SIM) }
+        val discList = discipline.split(",").map { it.trim() }.filter { it.isNotBlank() && it != "Geral" }
+        val nowMs = System.currentTimeMillis()
+        val effectiveTs = if (scheduledTimestamp > nowMs) scheduledTimestamp else nowMs
+        val created = mutableListOf<Message>()
+        clientIds.forEach { cid ->
+            chosenRoutes.forEach { r ->
+                val actualRoute = if (encrypt && r == Route.APP_DIRETO) Route.DIRECT_ENCRYPTED else r
+                created.add(
+                    Message(
+                        id = "pend_${java.util.UUID.randomUUID()}",
+                        clientId = cid,
+                        text = text,
+                        sentByOperator = true,
+                        timestamp = effectiveTs,
+                        route = actualRoute,
+                        delivered = false,
+                        batchId = batchId,
+                        disciplines = discList,
+                        institutions = institutions
+                    )
+                )
+            }
+        }
+        messages = messages + created
+        addLog("Criadas ${created.size} mensagem(ns) em Pendentes para ${clientIds.size} cliente(s) sem número.")
+        viewModelScope.launch(Dispatchers.IO) {
+            messageRepository.insertAll(created)
+        }
+        scheduleChangeTriggeredBackup()
+    }
+
     fun updateClient(updated: Client) {
+        val previous = clients.find { it.id == updated.id }
         clients = clients.map { if (it.id == updated.id) updated else it }
         addLog("Dados do cliente atualizados: ${updated.name} (Total: ${String.format("%.2f MT", updated.amountDue)}, Pago: ${String.format("%.2f MT", updated.totalPaid)})")
+        val phoneAdded = previous != null && previous.phones.isEmpty() && updated.phones.isNotEmpty()
+        val justPaired = previous != null && previous.link == null && updated.link != null
+        if (isOperatorMode && (phoneAdded || justPaired)) {
+            val pendingIds = messages
+                .filter { it.clientId == updated.id && it.sentByOperator && !it.delivered }
+                .map { it.id }
+            if (pendingIds.isNotEmpty()) {
+                val reason = when {
+                    phoneAdded && justPaired -> "O cliente ${updated.name} foi emparelhado e recebeu o número ${updated.phones.first().number}"
+                    phoneAdded -> "Adicionou o número ${updated.phones.first().number} ao cliente ${updated.name}"
+                    else -> "O cliente ${updated.name} acabou de se emparelhar"
+                }
+                pendingAutoSendPrompt = PendingAutoSendPrompt(
+                    clientId = updated.id,
+                    clientName = updated.name,
+                    reasonText = reason,
+                    messageIds = pendingIds
+                )
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             clientRepository.insertClient(updated)
             try {
@@ -3864,26 +4064,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val shouldEncrypt = encrypt || route == Route.DIRECT_ENCRYPTED
         val actualRoute = if (shouldEncrypt && route == Route.APP_DIRETO) Route.DIRECT_ENCRYPTED else route
 
+        var encryptionFailed = false
         val actualText = if (shouldEncrypt) {
             if (link == null) {
-                addLog("Envio cancelado: cliente ${client?.name ?: "#$clientId"} não está emparelhado (E2EE).")
-                onResult?.invoke(false)
-                return
+                addLog("Envio pendente: cliente ${client?.name ?: "#$clientId"} não está emparelhado (E2EE).")
+                encryptionFailed = true
+                text
+            } else {
+                val encrypted = E2eeCrypto.encrypt(text, link.key)
+                if (encrypted == null) {
+                    addLog("Envio pendente: falha ao cifrar mensagem ponta-a-ponta para ${client?.name ?: "#$clientId"}.")
+                    encryptionFailed = true
+                    text
+                } else {
+                    encrypted
+                }
             }
-            val encrypted = E2eeCrypto.encrypt(text, link.key)
-            if (encrypted == null) {
-                addLog("Envio cancelado: falha ao cifrar mensagem ponta-a-ponta.")
-                onResult?.invoke(false)
-                return
-            }
-            encrypted
         } else {
             text
         }
 
+        val existingOriginal = retryOfMessageId?.let { origId -> messages.find { it.id == origId } }
         val resolvedDisciplines = disciplines.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val resolvedInstitutions = institutions.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        val msg = Message(
+        val msg = existingOriginal ?: Message(
             id = msgId,
             clientId = clientId,
             text = actualText,
@@ -3896,17 +4100,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             disciplines = resolvedDisciplines,
             institutions = resolvedInstitutions
         )
-        messages = listOf(msg) + messages
-        scheduleChangeTriggeredBackup()
+        val effectiveMsgId = msg.id
+        if (existingOriginal == null) {
+            messages = listOf(msg) + messages
+            scheduleChangeTriggeredBackup()
+        }
+
+        if (encryptionFailed) {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (existingOriginal == null) {
+                    messageRepository.insertMessage(msg)
+                }
+            }
+            onResult?.invoke(false)
+            return
+        }
 
         val phoneNum = targetPhone?.takeIf { it.isNotBlank() } ?: client?.phones?.firstOrNull()?.number
 
         viewModelScope.launch(Dispatchers.IO) {
-            messageRepository.insertMessage(msg)
+            if (existingOriginal == null) {
+                messageRepository.insertMessage(msg)
+            }
 
             val delivered = when (actualRoute) {
                 Route.DIRECT_ENCRYPTED -> {
-                    if (link == null) false else pushToChannel(link.channel, msgId, cipher = actualText, text = null, route = actualRoute)
+                    if (link == null) false else pushToChannel(link.channel, effectiveMsgId, cipher = actualText, text = null, route = actualRoute)
                 }
                 Route.APP_DIRETO -> {
                     if (link == null) {
@@ -3915,7 +4134,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         false
                     } else {
-                        pushToChannel(link.channel, msgId, cipher = null, text = text, route = actualRoute)
+                        pushToChannel(link.channel, effectiveMsgId, cipher = null, text = text, route = actualRoute)
                     }
                 }
                 Route.SIM -> {
@@ -3957,10 +4176,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (delivered) {
-                val deliveredMsg = msg.copy(delivered = true)
+                val deliveredMsg = if (existingOriginal != null) {
+                    existingOriginal.copy(delivered = true, route = actualRoute, text = actualText)
+                } else {
+                    msg.copy(delivered = true)
+                }
                 messageRepository.insertMessage(deliveredMsg)
                 withContext(Dispatchers.Main) {
-                    messages = messages.map { if (it.id == msgId) deliveredMsg else it }
+                    messages = messages.map { if (it.id == effectiveMsgId) deliveredMsg else it }
+                    scheduleChangeTriggeredBackup()
                 }
             }
             withContext(Dispatchers.Main) {
@@ -4357,16 +4581,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val discList = discipline.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
             val instList = institutions.map { it.trim() }.filter { it.isNotBlank() }.distinct()
             for (cid in clientIds.distinct()) {
+                val client = clients.find { it.id == cid }
                 for (route in uniqueRoutes) {
-                    sendMessage(
-                        clientId = cid,
-                        text = text,
-                        route = route,
-                        encrypt = encrypt,
-                        batchId = effectiveBatchId,
-                        disciplines = discList,
-                        institutions = instList
-                    )
+                    val isSmsRoute = route == Route.SIM || route == Route.TWILIO || route == Route.VONAGE || route == Route.MESSAGE_BIRD
+                    if (isSmsRoute && client != null) {
+                        val targets = com.mattaatta.model.PhoneTargetResolver.resolveSmsTargets(client.phones, encrypt)
+                        if (targets.isEmpty()) {
+                            if (encrypt) {
+                                addLog("Envio SMS encriptado ignorado: ${client.name} não tem número com cadeado fechado (no telemóvel com o app).")
+                            } else {
+                                addLog("Envio SMS ignorado: ${client.name} não tem número de telefone registado.")
+                            }
+                            continue
+                        }
+                        targets.forEach { targetNumber ->
+                            sendMessage(
+                                clientId = cid,
+                                text = text,
+                                route = route,
+                                encrypt = encrypt,
+                                targetPhone = targetNumber,
+                                batchId = effectiveBatchId,
+                                disciplines = discList,
+                                institutions = instList
+                            )
+                        }
+                    } else {
+                        sendMessage(
+                            clientId = cid,
+                            text = text,
+                            route = route,
+                            encrypt = encrypt,
+                            batchId = effectiveBatchId,
+                            disciplines = discList,
+                            institutions = instList
+                        )
+                    }
                 }
             }
         }
@@ -4379,16 +4629,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val discList = sched.discipline.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val instList = sched.institutions.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         for (cid in sched.clientIds) {
+            val client = clients.find { it.id == cid }
             for (route in routesToUse) {
-                sendMessage(
-                    clientId = cid,
-                    text = sched.text,
-                    route = route,
-                    encrypt = sched.encrypted,
-                    batchId = batchId,
-                    disciplines = discList,
-                    institutions = instList
-                )
+                val isSmsRoute = route == Route.SIM || route == Route.TWILIO || route == Route.VONAGE || route == Route.MESSAGE_BIRD
+                if (isSmsRoute && client != null) {
+                    val targets = com.mattaatta.model.PhoneTargetResolver.resolveSmsTargets(client.phones, sched.encrypted)
+                    if (targets.isEmpty()) {
+                        if (sched.encrypted) {
+                            addLog("Envio agendado encriptado ignorado: ${client.name} não tem número com cadeado fechado.")
+                        }
+                        continue
+                    }
+                    targets.forEach { targetNumber ->
+                        sendMessage(
+                            clientId = cid,
+                            text = sched.text,
+                            route = route,
+                            encrypt = sched.encrypted,
+                            targetPhone = targetNumber,
+                            batchId = batchId,
+                            disciplines = discList,
+                            institutions = instList
+                        )
+                    }
+                } else {
+                    sendMessage(
+                        clientId = cid,
+                        text = sched.text,
+                        route = route,
+                        encrypt = sched.encrypted,
+                        batchId = batchId,
+                        disciplines = discList,
+                        institutions = instList
+                    )
+                }
             }
         }
         scheduledMessages = scheduledMessages.filter { it.id != scheduledId }

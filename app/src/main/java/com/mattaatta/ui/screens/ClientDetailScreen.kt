@@ -3,24 +3,36 @@ package com.mattaatta.ui.screens
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mattaatta.crypto.QrCodeGenerator
+import com.mattaatta.model.Phone
 import com.mattaatta.viewmodel.MainViewModel
 import com.mattaatta.viewmodel.Screen
 
@@ -42,6 +54,7 @@ fun ClientDetailScreen(
 
     var showUnlinkConfirmation by remember { mutableStateOf(false) }
     var showRepairConfirmation by remember { mutableStateOf(false) }
+    var showAddPhoneDialog by remember { mutableStateOf(false) }
 
     Scaffold { padding ->
         Column(
@@ -102,7 +115,29 @@ fun ClientDetailScreen(
                                     Text("$label: ${p.number} • ${if (p.encrypted) "Dentro (SIM / Criptografado)" else "Fora (Gateway)"}")
                                 }
                             } else {
-                                Text("Telemóvel: Nenhum registado", color = MaterialTheme.colorScheme.error)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WarningAmber,
+                                        contentDescription = "Sem número registado",
+                                        tint = Color(0xFFF59E0B),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        "Telemóvel: Nenhum registado",
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { showAddPhoneDialog = true },
+                                modifier = Modifier.height(32.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                            ) {
+                                Text("+ Adicionar número", fontSize = 11.sp, maxLines = 1)
                             }
                             val isEarphoneConnected = client.link != null && client.earphoneConnected
                             Text(
@@ -245,6 +280,202 @@ fun ClientDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showUnlinkConfirmation = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (showAddPhoneDialog) {
+        val mozPhoneRegex = remember { Regex("^8[2-8]\\d{7}$") }
+        fun normalizeMoz9(raw: String): String {
+            val digits = raw.filter { it.isDigit() }
+            return when {
+                digits.startsWith("00258") && digits.length >= 14 -> digits.drop(5).take(9)
+                digits.startsWith("258") && digits.length == 12 -> digits.drop(3)
+                else -> digits
+            }
+        }
+
+        val existingPhoneOwners = remember(viewModel.clients) {
+            buildMap<String, Pair<Int, String>> {
+                viewModel.clients.forEach { c ->
+                    c.phones.forEach { p ->
+                        val norm = normalizeMoz9(p.number)
+                        if (norm.length == 9) put(norm, c.id to c.name)
+                    }
+                }
+            }
+        }
+
+        val pendingPhones = remember { mutableStateListOf("" to false) }
+        val rowErrors = pendingPhones.mapIndexed { idx, (num, _) ->
+            when {
+                num.isEmpty() -> null
+                num.length == 1 && num != "8" -> "Deve iniciar por 82–88"
+                num.length >= 2 && num.substring(0, 2) !in setOf("82", "83", "84", "85", "86", "87", "88") -> "Prefixo inválido (82–88)"
+                num.length < 9 -> "Informe 9 dígitos (${num.length}/9)"
+                !mozPhoneRegex.matches(num) -> "Número inválido (82–88, 9 dígitos)"
+                pendingPhones.take(idx).any { it.first == num } -> "Número repetido acima"
+                existingPhoneOwners.containsKey(num) -> {
+                    val (ownerId, ownerName) = existingPhoneOwners.getValue(num)
+                    if (ownerId == client.id) "Já registado neste cliente" else "Já usado por $ownerName"
+                }
+                else -> null
+            }
+        }
+        val nonEmptyCount = pendingPhones.count { it.first.isNotEmpty() }
+        val canSavePhones = nonEmptyCount > 0 && pendingPhones.indices.all { idx ->
+            pendingPhones[idx].first.isEmpty() || rowErrors[idx] == null
+        }
+        val canAddAnotherPhone = pendingPhones.isNotEmpty() &&
+            pendingPhones.last().first.length == 9 &&
+            rowErrors.last() == null
+
+        AlertDialog(
+            onDismissRequest = { showAddPhoneDialog = false },
+            title = { Text("Adicionar Número(s)", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "9 dígitos (82–88) para ${client.name}. Toque no cadeado para encriptar.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    pendingPhones.forEachIndexed { idx, (digits, isEncrypted) ->
+                        val err = rowErrors[idx]
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .border(
+                                            width = if (err != null) 1.5.dp else 1.dp,
+                                            color = if (err != null) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.outline
+                                            },
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "+258 ",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Box(
+                                            modifier = Modifier.weight(1f),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (digits.isEmpty()) {
+                                                Text(
+                                                    text = "841234567",
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = digits,
+                                                onValueChange = { input ->
+                                                    val clean = input.filter { it.isDigit() }.take(9)
+                                                    pendingPhones[idx] = clean to isEncrypted
+                                                },
+                                                singleLine = true,
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                textStyle = LocalTextStyle.current.copy(
+                                                    fontSize = 13.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clickable { pendingPhones[idx] = digits to !isEncrypted },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    EncryptionPadlockIcon(
+                                        locked = isEncrypted,
+                                        unlockedColor = MaterialTheme.colorScheme.onSurface,
+                                        shackleStrokeFraction = 0.115f,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                if (pendingPhones.size > 1) {
+                                    IconButton(
+                                        onClick = { pendingPhones.removeAt(idx) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Remover número",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (err != null) {
+                                Text(
+                                    text = err,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(start = 6.dp, top = 1.dp)
+                                )
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = { if (canAddAnotherPhone) pendingPhones.add("" to false) },
+                        enabled = canAddAnotherPhone,
+                        modifier = Modifier.fillMaxWidth().height(34.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("+ Outro número", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = canSavePhones,
+                    onClick = {
+                        val newPhones = pendingPhones.mapNotNull { (digits, enc) ->
+                            if (mozPhoneRegex.matches(digits)) Phone(number = "+258$digits", encrypted = enc) else null
+                        }.distinctBy { it.number }
+                        if (newPhones.isNotEmpty()) {
+                            viewModel.updateClient(client.copy(phones = client.phones + newPhones))
+                            showAddPhoneDialog = false
+                        }
+                    }
+                ) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddPhoneDialog = false }) {
                     Text("Cancelar")
                 }
             }

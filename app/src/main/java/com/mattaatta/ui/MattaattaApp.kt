@@ -89,6 +89,27 @@ fun MattaattaApp(
     }
 
     MattaattaTheme(darkTheme = viewModel.darkThemeEnabled) {
+        viewModel.pendingAutoSendPrompt?.let { prompt ->
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissAutoSendPendingPrompt() },
+                title = { Text("Enviar Mensagem Pendente?") },
+                text = {
+                    Text(
+                        "${prompt.reasonText} e tem ${prompt.messageIds.size} mensagem(ns) em Pendentes. Deseja enviá-la(s) agora?"
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = { viewModel.confirmAutoSendPendingForClient() }) {
+                        Text("Enviar Agora")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissAutoSendPendingPrompt() }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
         if (viewModel.isLocked) {
             LockScreen(
                 onAuthenticateClick = onAuthenticateClick,

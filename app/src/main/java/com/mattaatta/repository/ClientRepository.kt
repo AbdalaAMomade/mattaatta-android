@@ -104,6 +104,8 @@ class ClientRepository(private val database: AppDatabase) {
             "id" to client.id,
             "name" to client.name,
             "email" to client.email,
+            "playerId" to client.playerId,
+            "gender" to client.gender,
             "phones" to client.phones.map { mapOf("number" to it.number, "encrypted" to it.encrypted) },
             "institutions" to client.institutions,
             "courses" to client.courses,
@@ -220,7 +222,9 @@ class ClientRepository(private val database: AppDatabase) {
                     blocked = doc.getBoolean("blocked") ?: false,
                     active = doc.getBoolean("active") ?: true,
                     email = doc.getString("email") ?: "",
-                    courseAmounts = courseAmounts
+                    courseAmounts = courseAmounts,
+                    playerId = doc.getString("playerId"),
+                    gender = doc.getString("gender") ?: ""
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to parse client document ${doc.id}", e)

@@ -6,6 +6,7 @@ import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import java.util.UUID
 
 private val clientIdRandom = SecureRandom()
 
@@ -145,7 +146,9 @@ data class Client(
     val pairingSmsCode: String = "",
     val active: Boolean = true,
     val email: String = "",
-    val courseAmounts: Map<String, Double> = emptyMap()
+    val courseAmounts: Map<String, Double> = emptyMap(),
+    val playerId: String? = null,
+    val gender: String = ""
 ) {
     val totalPaid: Double get() = maxOf(0.0, if (payments.isNotEmpty()) payments.sumOf { it.amount } else amountPaid)
     fun anyEncrypted(): Boolean = phones.any { it.encrypted }
@@ -225,6 +228,26 @@ enum class Route {
     TWILIO, VONAGE, MESSAGE_BIRD, APP_DIRETO, DIRECT_ENCRYPTED, SIM
 }
 
+object PhoneTargetResolver {
+    /**
+     * Resolve quais números do cliente devem receber uma mensagem SMS/SIM:
+     * - [encrypt] == true: APENAS os números com cadeado fechado (`encrypted == true`,
+     *   ou seja, que estão no telemóvel onde se encontra o app do cliente).
+     * - [encrypt] == false: os números sem cadeado (`encrypted == false`); se todos
+     *   tiverem cadeado, envia em texto simples para o primeiro número.
+     */
+    fun resolveSmsTargets(phones: List<Phone>, encrypt: Boolean): List<String> {
+        val nonBlank = phones.filter { it.number.isNotBlank() }
+        if (nonBlank.isEmpty()) return emptyList()
+        return if (encrypt) {
+            nonBlank.filter { it.encrypted }.map { it.number }.distinct()
+        } else {
+            val plain = nonBlank.filter { !it.encrypted }.map { it.number }.distinct()
+            plain.ifEmpty { listOf(nonBlank.first().number) }
+        }
+    }
+}
+
 enum class RouteSelectionState {
     NONE,
     PLAIN,
@@ -282,9 +305,13 @@ object SentMessageBatchHelper {
                 .distinct()
                 .sorted()
                 .joinToString("|")
-            val minuteBucket = msg.timestamp / 60_000L
-            val baseKey = msg.batchId?.takeIf { it.isNotBlank() } ?: "single_${msg.id}"
-            "$baseKey::$instKey::$discKey::$minuteBucket"
+            val batchId = msg.batchId?.takeIf { it.isNotBlank() }
+            if (batchId != null) {
+                "$batchId::$instKey::$discKey"
+            } else {
+                val minuteBucket = msg.timestamp / 60_000L
+                "single_${msg.id}::$instKey::$discKey::$minuteBucket"
+            }
         }
         return grouped.map { (groupKey, items) ->
             val sortedItems = items.sortedByDescending { it.timestamp }
@@ -416,6 +443,88 @@ data class ResendMessageRequest(
     val sendToAllPhones: Boolean = true,
     val encrypt: Boolean = false
 )
+
+object GenderValues {
+    const val UNSET = ""
+    const val FEMALE = "FEMALE"
+    const val MALE = "MALE"
+
+    fun isValid(value: String): Boolean = value == FEMALE || value == MALE
+
+    fun label(value: String): String = when (value) {
+        FEMALE -> "Feminino"
+        MALE -> "Masculino"
+        else -> "Não definido"
+    }
+}
+
+data class Player(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val phone: String = "",
+    val gender: String = ""
+)
+
+object PlayerAssignmentHelper {
+    fun isGenderCompatible(clientGender: String, playerGender: String): Boolean =
+        GenderValues.isValid(clientGender) && clientGender == playerGender
+    private fun normalizeSchedule(raw: String): String =
+        raw.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+    fun collectClientSchedules(
+        client: Client,
+        institutionCourses: Map<String, List<String>>,
+        disciplineSchedules: Map<String, String>
+    ): Set<String> {
+        val result = mutableSetOf<String>()
+        for (inst in client.institutions) {
+            val courses = client.coursesForInstitution(inst, institutionCourses)
+            if (courses.isEmpty()) {
+                for (disc in client.disciplines) {
+                    val raw = disciplineSchedules["$inst::$disc"] ?: disciplineSchedules[disc] ?: ""
+                    val norm = normalizeSchedule(raw)
+                    if (norm.isNotEmpty()) result.add(norm)
+                }
+            } else {
+                for (course in courses) {
+                    for (disc in client.disciplines) {
+                        val raw = disciplineSchedules["$inst::$course::$disc"]
+                            ?: disciplineSchedules["$inst::$disc"]
+                            ?: disciplineSchedules[disc]
+                            ?: ""
+                        val norm = normalizeSchedule(raw)
+                        if (norm.isNotEmpty()) result.add(norm)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Devolve o primeiro cliente ativo que já tenha [playerId] atribuído e um horário
+     * de exame coincidente com [targetClient], ou `null` se não houver conflito.
+     */
+    fun findScheduleConflict(
+        targetClient: Client,
+        playerId: String,
+        allClients: List<Client>,
+        institutionCourses: Map<String, List<String>>,
+        disciplineSchedules: Map<String, String>
+    ): Pair<Client, String>? {
+        val targetSchedules = collectClientSchedules(targetClient, institutionCourses, disciplineSchedules)
+        if (targetSchedules.isEmpty()) return null
+        for (other in allClients) {
+            if (other.id == targetClient.id || !other.active || other.playerId != playerId) continue
+            val otherSchedules = collectClientSchedules(other, institutionCourses, disciplineSchedules)
+            val overlap = targetSchedules.firstOrNull { it in otherSchedules }
+            if (overlap != null) {
+                return other to overlap
+            }
+        }
+        return null
+    }
+}
 
 object FinancialYearHelper {
     fun closestEpochYear(clients: List<Client>, today: LocalDate = LocalDate.now()): Int? {

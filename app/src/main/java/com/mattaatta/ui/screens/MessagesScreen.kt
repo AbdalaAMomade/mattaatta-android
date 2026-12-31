@@ -152,6 +152,12 @@ fun MessagesScreen(
     val selectedInstitutions = remember { mutableStateMapOf<String, Boolean>() }
     // Multi-discipline selection map (discipline name -> boolean)
     val selectedDisciplinesMap = remember { mutableStateMapOf<String, Boolean>() }
+    var wizardMessageMode by remember { mutableStateOf("MATTAATTA") } // "MATTAATTA" | "INFORMATIVA"
+    val infoSelectedInstitutions = remember { mutableStateMapOf<String, Boolean>() }
+    val selectedInfoCourses = remember { mutableStateMapOf<String, Boolean>() }
+    val infoClientSelectionState = remember { mutableStateMapOf<Int, Boolean>() }
+    var infoMessageText by remember { mutableStateOf("") }
+    var pendingModeSwitch by remember { mutableStateOf<String?>(null) }
 
     var messageTextInput by remember { mutableStateOf("") }
     var messageTextInputSecond by remember { mutableStateOf("") }
@@ -164,6 +170,11 @@ fun MessagesScreen(
     var delayMinutesInput by remember { mutableStateOf("10") }
 
     var missingPhoneClientPrompt by remember { mutableStateOf<Client?>(null) }
+    var showMultipleNoPhoneDialog by remember { mutableStateOf(false) }
+    var multipleNoPhoneCount by remember { mutableStateOf(0) }
+    var multipleUnpairedCount by remember { mutableStateOf(0) }
+    var pendingIgnoreNoPhone by remember { mutableStateOf(false) }
+    var pendingCreatePendingNoPhone by remember { mutableStateOf(false) }
 
     // Map of clientId -> isSelected
     val clientSelectionState = remember { mutableStateMapOf<Int, Boolean>() }
@@ -309,6 +320,12 @@ fun MessagesScreen(
                     onClick = {
                         selectedInstitutions.clear()
                         selectedDisciplinesMap.clear()
+                        infoSelectedInstitutions.clear()
+                        selectedInfoCourses.clear()
+                        infoClientSelectionState.clear()
+                        infoMessageText = ""
+                        pendingModeSwitch = null
+                        wizardMessageMode = "MATTAATTA"
                         clientSelectionState.clear()
                         messageTextInput = ""
                         messageTextInputSecond = ""
@@ -893,6 +910,7 @@ fun MessagesScreen(
                                     val batchMsgIds = batch.messages.map { it.id }.toSet()
                                     val isSelected = selectionMode && batchMsgIds.all { it in selectedMessageIds }
                                     val discLabel = batch.disciplines.joinToString(", ").ifBlank { "Geral" }
+                                    val isInfoBatch = batch.disciplines.any { it.equals("Informativa", ignoreCase = true) }
                                     val instLabel = batch.institutions.joinToString(", ").ifBlank { "Geral" }
                                     val routesLabel = batch.routes.joinToString(", ") { routeLabels[it] ?: it.name }
                                     val formattedDate = sdf.format(Date(batch.timestamp))
@@ -929,7 +947,11 @@ fun MessagesScreen(
                                         shape = RoundedCornerShape(14.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isSelected) MaterialTheme.colorScheme.primary else MattaattaColors.CardBorder
+                                            when {
+                                                isSelected -> MaterialTheme.colorScheme.primary
+                                                isInfoBatch -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
+                                                else -> MattaattaColors.CardBorder
+                                            }
                                         ),
                                         colors = if (isSelected) {
                                             CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
@@ -947,10 +969,10 @@ fun MessagesScreen(
                                         ) {
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                                 Text(
-                                                    text = "Disciplina: $discLabel",
+                                                    text = if (isInfoBatch) "📢 Informativa" else "📚 Disciplina: $discLabel",
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 13.sp,
-                                                    color = MaterialTheme.colorScheme.primary,
+                                                    color = if (isInfoBatch) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -1120,6 +1142,10 @@ fun MessagesScreen(
                                 subtitle = "Nenhuma mensagem pendente de entrega."
                             )
                         } else {
+                            val pendingClientsById = remember(viewModel.clients) { viewModel.clients.associateBy { it.id } }
+                            val pendingBatches = remember(filteredPendingMessages, pendingClientsById) {
+                                SentMessageBatchHelper.groupMessages(filteredPendingMessages, pendingClientsById)
+                            }
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(bottom = 70.dp),
@@ -1203,19 +1229,30 @@ fun MessagesScreen(
                                     }
                                 }
 
-                                items(filteredPendingMessages, key = { it.id }) { msg ->
-                                    val client = viewModel.clients.find { it.id == msg.clientId }
-                                    val clientName = client?.name ?: "ID #${msg.clientId}"
-                                    val initials = clientInitials(clientName)
-                                    val routeLabel = when (msg.route) {
-                                        Route.SIM -> "SIM"
-                                        Route.APP_DIRETO -> "App"
-                                        Route.DIRECT_ENCRYPTED -> "App"
-                                        Route.TWILIO -> "Gateway"
-                                        else -> msg.route.name
+                                items(pendingBatches, key = { it.id }) { batch ->
+                                    val batchIds = remember(batch.messages) { batch.messages.map { it.id }.toSet() }
+                                    val isSelected = selectionMode && batchIds.isNotEmpty() && batchIds.all { it in selectedPendingIds }
+                                    val isInfoBatch = batch.disciplines.isEmpty() || (batch.disciplines.size == 1 && batch.disciplines.first().equals("Geral", ignoreCase = true))
+                                    val discLabel = if (isInfoBatch) "Informativa" else batch.disciplines.joinToString(", ")
+                                    val instLabel = batch.institutions.joinToString(", ").ifBlank { "Sem Instituição" }
+                                    val routesText = batch.routes.joinToString(", ") { route ->
+                                        when (route) {
+                                            Route.SIM -> "SIM"
+                                            Route.APP_DIRETO -> "App"
+                                            Route.DIRECT_ENCRYPTED -> "App 🔒"
+                                            Route.TWILIO -> "Gateway"
+                                            else -> route.name
+                                        }
                                     }
-                                    val isEncrypted = msg.route == Route.DIRECT_ENCRYPTED
-                                    val isSelected = selectionMode && msg.id in selectedPendingIds
+                                    val uniqueClientCount = batch.messages.map { it.clientId }.distinct().size
+                                    val previewText = batch.messages.firstOrNull()?.text.orEmpty()
+                                    val toggleBatch: () -> Unit = {
+                                        selectedPendingIds = if (batchIds.all { it in selectedPendingIds }) {
+                                            selectedPendingIds - batchIds
+                                        } else {
+                                            selectedPendingIds + batchIds
+                                        }
+                                    }
 
                                     Card(
                                         modifier = Modifier
@@ -1223,17 +1260,17 @@ fun MessagesScreen(
                                             .combinedClickable(
                                                 onClick = {
                                                     if (selectionMode) {
-                                                        togglePendingSelection(msg.id)
+                                                        toggleBatch()
                                                     } else {
-                                                        viewMessageDialog = msg
+                                                        viewBatchDialog = batch
                                                     }
                                                 },
                                                 onLongClick = {
                                                     if (!selectionMode) {
                                                         selectionMode = true
-                                                        selectedPendingIds = setOf(msg.id)
+                                                        selectedPendingIds = batchIds
                                                     } else {
-                                                        togglePendingSelection(msg.id)
+                                                        toggleBatch()
                                                     }
                                                 }
                                             ),
@@ -1266,8 +1303,8 @@ fun MessagesScreen(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
-                                                    text = initials,
-                                                    fontSize = 11.sp,
+                                                    text = "${batch.messages.size}",
+                                                    fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = MaterialTheme.colorScheme.onErrorContainer
                                                 )
@@ -1276,69 +1313,49 @@ fun MessagesScreen(
                                                 modifier = Modifier.weight(1f),
                                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                                             ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
+                                                Text(
+                                                    text = if (isInfoBatch) "📢 Informativa" else "📚 Disciplina: $discLabel",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "$instLabel • $uniqueClientCount cliente(s)",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Data/Hora: ${sdf.format(Date(batch.timestamp))} • Rotas: $routesText",
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "⏳ Pendente: ${batch.messages.size} envio(s)",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                                if (previewText.isNotBlank()) {
                                                     Text(
-                                                        text = clientName,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 13.sp,
+                                                        text = previewText,
+                                                        fontSize = 11.sp,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
+                                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                                                     )
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = MaterialTheme.colorScheme.surfaceVariant
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                        ) {
-                                                            if (isEncrypted) {
-                                                                Icon(
-                                                                    imageVector = Icons.Default.Lock,
-                                                                    contentDescription = null,
-                                                                    tint = MaterialTheme.colorScheme.primary,
-                                                                    modifier = Modifier.size(10.dp)
-                                                                )
-                                                            }
-                                                            Text(
-                                                                text = routeLabel,
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                            )
-                                                        }
-                                                    }
                                                 }
-                                                Text(
-                                                    text = msg.text,
-                                                    fontSize = 12.sp,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-                                                )
-                                                Text(
-                                                    text = sdf.format(Date(msg.timestamp)),
-                                                    fontSize = 10.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
                                             }
                                             if (selectionMode) {
                                                 Checkbox(
                                                     checked = isSelected,
-                                                    onCheckedChange = { togglePendingSelection(msg.id) }
+                                                    onCheckedChange = { toggleBatch() }
                                                 )
-                                            } else {
-                                                TextButton(
-                                                    onClick = { viewModel.resendUndeliveredMessages(messageId = msg.id) },
-                                                    enabled = !viewModel.isResendingUndeliveredEncrypted
-                                                ) {
-                                                    Text("Reenviar", fontSize = 11.sp)
-                                                }
                                             }
                                         }
                                     }
@@ -1353,7 +1370,12 @@ fun MessagesScreen(
 
     // Wizard Dialog for New Message (Multi-Discipline Checkboxes & Dynamic Colored Fields)
     if (showCreateWizard) {
-        val chosenInsts = viewModel.configuredInstitutions.filter { selectedInstitutions[it] == true }
+        val isInfoMode = wizardMessageMode == "INFORMATIVA"
+        val chosenInsts = if (isInfoMode) {
+            viewModel.configuredInstitutions.filter { infoSelectedInstitutions[it] == true }
+        } else {
+            viewModel.configuredInstitutions.filter { selectedInstitutions[it] == true }
+        }
 
         // Gather all disciplines (different names or dates/schedules) of all courses of selected institutions
         val availableDiscOptions = remember(chosenInsts, viewModel.institutionCourses, viewModel.institutionCourseDisciplines, viewModel.disciplineSchedules) {
@@ -1379,15 +1401,54 @@ fun MessagesScreen(
         }
 
         val chosenOptsList = availableDiscOptions.filter { selectedDisciplinesMap[it.optionKey] == true }
-        val chosenDisciplinesList = chosenOptsList.map { it.disc }
+        val chosenDisciplinesList = if (isInfoMode) emptyList() else chosenOptsList.map { it.disc }
 
-        // Reset recipient manual selection list on any institution or discipline selection change
+        val availableInfoCourses = remember(chosenInsts, viewModel.institutionCourses) {
+            chosenInsts.flatMap { inst ->
+                (viewModel.institutionCourses[inst] ?: emptyList()).map { course ->
+                    inst to course
+                }
+            }.distinct()
+        }
+        LaunchedEffect(availableInfoCourses) {
+            val validCourseKeys = availableInfoCourses.map { "${it.first}::${it.second}" }.toSet()
+            selectedInfoCourses.keys.toList().forEach { k ->
+                if (k !in validCourseKeys) selectedInfoCourses.remove(k)
+            }
+        }
+        val chosenInfoCourseKeys = selectedInfoCourses.filter { it.value }.keys.toSet()
+
+        // Reset recipient manual selection list cleanly per mode
         LaunchedEffect(selectedInstitutions.toMap(), selectedDisciplinesMap.toMap()) {
-            clientSelectionState.clear()
+            if (!isInfoMode) clientSelectionState.clear()
+        }
+        LaunchedEffect(infoSelectedInstitutions.toMap(), selectedInfoCourses.toMap()) {
+            if (isInfoMode) infoClientSelectionState.clear()
         }
 
-        // Recipients appear if they belong to any selected institution and take any selected discipline option
-        val compatibleClients = if (chosenInsts.isEmpty() || chosenOptsList.isEmpty()) {
+        val activeClientSelection = if (isInfoMode) infoClientSelectionState else clientSelectionState
+
+        // Recipients appear based on mode:
+        // - MATTAATTA: selected institution + discipline (+ schedule match)
+        // - INFORMATIVA: selected institution + optional course(s) (no discipline/schedule required)
+        val compatibleClients = if (isInfoMode) {
+            if (chosenInsts.isEmpty()) {
+                emptyList()
+            } else {
+                viewModel.clients.filter { client ->
+                    val belongsToSelectedInst = client.institutions.any { inst -> chosenInsts.contains(inst) }
+                    if (!belongsToSelectedInst) return@filter false
+                    if (chosenInfoCourseKeys.isEmpty()) return@filter true
+
+                    chosenInfoCourseKeys.any { key ->
+                        val parts = key.split("::", limit = 2)
+                        val inst = parts.getOrNull(0) ?: return@any false
+                        val course = parts.getOrNull(1) ?: return@any false
+                        client.coursesForInstitution(inst, viewModel.institutionCourses).contains(course)
+                    }
+                }.sortedWith(compareBy(java.text.Collator.getInstance(Locale("pt", "PT"))) { it.name })
+            }
+        } else if (chosenInsts.isEmpty() || chosenOptsList.isEmpty()) {
             emptyList()
         } else {
             viewModel.clients.filter { client ->
@@ -1416,14 +1477,20 @@ fun MessagesScreen(
             }.sortedWith(compareBy(java.text.Collator.getInstance(Locale("pt", "PT"))) { it.name })
         }
 
-        val criteriaChosen = chosenInsts.isNotEmpty() && chosenDisciplinesList.isNotEmpty()
-        val selectedCount = compatibleClients.count { clientSelectionState[it.id] != false }
+        val criteriaChosen = if (isInfoMode) {
+            chosenInsts.isNotEmpty()
+        } else {
+            chosenInsts.isNotEmpty() && chosenDisciplinesList.isNotEmpty()
+        }
+        val selectedCount = compatibleClients.count { activeClientSelection[it.id] != false }
 
         // Check if 2 disciplines have coincident date/time schedule
-        val isCoincidentSchedule = chosenOptsList.size == 2 && chosenOptsList[0].schedule == chosenOptsList[1].schedule && chosenOptsList[0].schedule.isNotBlank()
+        val isCoincidentSchedule = !isInfoMode && chosenOptsList.size == 2 && chosenOptsList[0].schedule == chosenOptsList[1].schedule && chosenOptsList[0].schedule.isNotBlank()
 
         // Enable send button only if routes are selected as well
-        val messageFilled = if (chosenOptsList.size == 2 && isCoincidentSchedule) {
+        val messageFilled = if (isInfoMode) {
+            infoMessageText.isNotBlank()
+        } else if (chosenOptsList.size == 2 && isCoincidentSchedule) {
             messageTextInput.isNotBlank() || messageTextInputSecond.isNotBlank()
         } else if (chosenDisciplinesList.size == 2) {
             messageTextInput.isNotBlank() && messageTextInputSecond.isNotBlank()
@@ -1465,10 +1532,100 @@ fun MessagesScreen(
                 ) {
                     Text("Criar Nova Mensagem", fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
+                    // Mode selector: Mattaatta | Informativa (isolated state + confirmation when leaving non-empty mode)
+                    val hasMattaattaData = selectedInstitutions.values.any { it } ||
+                        selectedDisciplinesMap.values.any { it } ||
+                        messageTextInput.isNotBlank() ||
+                        messageTextInputSecond.isNotBlank()
+                    val hasInformativaData = infoSelectedInstitutions.values.any { it } ||
+                        selectedInfoCourses.values.any { it } ||
+                        infoMessageText.isNotBlank()
+
+                    fun requestModeSwitch(targetMode: String) {
+                        if (targetMode == wizardMessageMode) return
+                        val shouldConfirm = if (isInfoMode) hasInformativaData else hasMattaattaData
+                        if (shouldConfirm) {
+                            pendingModeSwitch = targetMode
+                        } else {
+                            wizardMessageMode = targetMode
+                        }
+                    }
+
+                    val modeAccentColor = if (isInfoMode) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!isInfoMode) {
+                            Button(
+                                onClick = { requestModeSwitch("MATTAATTA") },
+                                modifier = Modifier.weight(1f).height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                            ) {
+                                Text("📚 Mattaatta", fontSize = 12.sp, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { requestModeSwitch("INFORMATIVA") },
+                                modifier = Modifier.weight(1f).height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.tertiary),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f))
+                            ) {
+                                Text("📢 Informativa", fontSize = 12.sp, maxLines = 1)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { requestModeSwitch("MATTAATTA") },
+                                modifier = Modifier.weight(1f).height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                            ) {
+                                Text("📚 Mattaatta", fontSize = 12.sp, maxLines = 1)
+                            }
+                            Button(
+                                onClick = { requestModeSwitch("INFORMATIVA") },
+                                modifier = Modifier.weight(1f).height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiary,
+                                    contentColor = MaterialTheme.colorScheme.onTertiary
+                                )
+                            ) {
+                                Text("📢 Informativa", fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    // Active mode banner
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isInfoMode) {
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                        },
+                        border = BorderStroke(1.dp, modeAccentColor.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = if (isInfoMode) {
+                                "📢 Modo Informativa — aviso por instituição / curso"
+                            } else {
+                                "📚 Modo Mattaatta — envio por disciplina e horário"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = modeAccentColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 440.dp)
+                            .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState())
                             .imePadding(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1484,21 +1641,33 @@ fun MessagesScreen(
                         ) {
                             LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 items(viewModel.configuredInstitutions) { inst ->
-                                    val isSelected = selectedInstitutions[inst] == true
+                                    val isSelected = if (isInfoMode) {
+                                        infoSelectedInstitutions[inst] == true
+                                    } else {
+                                        selectedInstitutions[inst] == true
+                                    }
                                     Surface(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(26.dp)
                                             .combinedClickable(
                                                 onLongClick = {
-                                                    selectedInstitutions[inst] = !isSelected
-                                                    if (selectedInstitutions[inst] == false) {
-                                                        val instCourses = viewModel.institutionCourses[inst] ?: emptyList()
-                                                        val instDiscs = instCourses.flatMap { c -> viewModel.getDisciplinesForCourse(inst, c) }
-                                                        instDiscs.forEach { d -> selectedDisciplinesMap.remove(d) }
+                                                    if (isInfoMode) {
+                                                        infoSelectedInstitutions[inst] = !isSelected
+                                                    } else {
+                                                        selectedInstitutions[inst] = !isSelected
+                                                        if (selectedInstitutions[inst] == false) {
+                                                            val instCourses = viewModel.institutionCourses[inst] ?: emptyList()
+                                                            val instDiscs = instCourses.flatMap { c -> viewModel.getDisciplinesForCourse(inst, c) }
+                                                            instDiscs.forEach { d -> selectedDisciplinesMap.remove(d) }
+                                                        }
                                                     }
                                                 },
-                                                onClick = { }
+                                                onClick = {
+                                                    if (isInfoMode) {
+                                                        infoSelectedInstitutions[inst] = !isSelected
+                                                    }
+                                                }
                                             ),
                                         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                                         shape = MaterialTheme.shapes.small
@@ -1518,6 +1687,57 @@ fun MessagesScreen(
                             }
                         }
 
+                        if (isInfoMode) {
+                            Text("Cursos (opcional — vazio = toda a instituição):", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            val courseContainerMaxHeight = when (availableInfoCourses.size) {
+                                0 -> 36.dp
+                                1 -> 34.dp
+                                2 -> 64.dp
+                                else -> 96.dp
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = courseContainerMaxHeight)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                    .padding(4.dp)
+                            ) {
+                                if (availableInfoCourses.isEmpty()) {
+                                    Text(
+                                        if (chosenInsts.isEmpty()) "Selecione instituições primeiro."
+                                        else "Sem cursos configurados para a(s) instituição(ões).",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        items(availableInfoCourses) { (instName, courseName) ->
+                                            val key = "$instName::$courseName"
+                                            val isChecked = selectedInfoCourses[key] == true
+                                            Surface(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(28.dp)
+                                                    .clickable { selectedInfoCourses[key] = !isChecked },
+                                                color = if (isChecked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                                shape = MaterialTheme.shapes.small
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text("$courseName ($instName)", fontSize = 10.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                                    Box(modifier = Modifier.scale(0.55f)) {
+                                                        Checkbox(checked = isChecked, onCheckedChange = null)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
                         // Disciplines Selection with Checkboxes & Dynamic Height (up to 2 disciplines with same date and time allowed)
                         Text("Disciplinas (Até 2 com mesma data e hora):", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         val discContainerMaxHeight = when (availableDiscOptions.size) {
@@ -1579,6 +1799,7 @@ fun MessagesScreen(
                                 }
                             }
                         }
+                        }
 
                         // Destinatários (Shown ONLY when discipline is selected, with warning icon reflected if client has warning signal)
                         if (criteriaChosen) {
@@ -1592,7 +1813,7 @@ fun MessagesScreen(
                             ) {
                                 LazyColumn(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                     itemsIndexed(compatibleClients) { index, client ->
-                                        val isSelected = clientSelectionState[client.id] ?: true
+                                        val isSelected = activeClientSelection[client.id] ?: true
                                         val hasWarning = client.phones.isEmpty() || client.institutions.isEmpty() || client.courses.isEmpty() || client.name.contains("⚠️")
                                         val warningPrefix = if (hasWarning) "⚠️ " else ""
 
@@ -1601,8 +1822,8 @@ fun MessagesScreen(
                                                 .fillMaxWidth()
                                                 .height(26.dp)
                                                 .combinedClickable(
-                                                    onLongClick = { clientSelectionState[client.id] = !isSelected },
-                                                    onClick = { }
+                                                    onLongClick = { activeClientSelection[client.id] = !isSelected },
+                                                    onClick = { if (isInfoMode) activeClientSelection[client.id] = !isSelected }
                                                 ),
                                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface
                                         ) {
@@ -1735,29 +1956,41 @@ fun MessagesScreen(
                                 textAlign = TextAlign.End
                             )
                         } else {
-                            Text("Texto da Mensagem:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            val currentTextVal = if (isInfoMode) infoMessageText else messageTextInput
+                            Text(
+                                text = if (isInfoMode) "Texto da Mensagem Informativa:" else "Texto da Mensagem:",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = if (isInfoMode) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                            )
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 56.dp, max = 120.dp)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                                    .border(
+                                        1.dp,
+                                        if (isInfoMode) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(10.dp)
+                                    ),
                                 color = boxBg,
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Box(modifier = Modifier.padding(10.dp)) {
                                     BasicTextField(
-                                        value = messageTextInput,
-                                        onValueChange = { messageTextInput = it },
+                                        value = currentTextVal,
+                                        onValueChange = {
+                                            if (isInfoMode) infoMessageText = it else messageTextInput = it
+                                        },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .verticalScroll(rememberScrollState()),
-                                        cursorBrush = SolidColor(primaryBorder),
+                                        cursorBrush = SolidColor(modeAccentColor),
                                         textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
                                     )
                                 }
                             }
                             Text(
-                                text = "${messageTextInput.length} carateres",
+                                text = "${currentTextVal.length} carateres",
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth(),
@@ -1939,11 +2172,18 @@ fun MessagesScreen(
                     ) {
                         TextButton(
                             onClick = {
-                                selectedInstitutions.clear()
-                                selectedDisciplinesMap.clear()
-                                clientSelectionState.clear()
-                                messageTextInput = ""
-                                messageTextInputSecond = ""
+                                if (isInfoMode) {
+                                    infoSelectedInstitutions.clear()
+                                    selectedInfoCourses.clear()
+                                    infoClientSelectionState.clear()
+                                    infoMessageText = ""
+                                } else {
+                                    selectedInstitutions.clear()
+                                    selectedDisciplinesMap.clear()
+                                    clientSelectionState.clear()
+                                    messageTextInput = ""
+                                    messageTextInputSecond = ""
+                                }
                                 showCreateWizard = false
                             },
                             modifier = Modifier.weight(1f),
@@ -1973,15 +2213,32 @@ fun MessagesScreen(
                         Button(
                             onClick = {
                                 if (canSend) {
-                                    val targetClients = compatibleClients.filter { clientSelectionState[it.id] != false }
+                                    val targetClients = compatibleClients.filter { activeClientSelection[it.id] != false }
                                     pendingTargetClientIds = targetClients.map { it.id }
-                                    pendingDisciplinesText = chosenOptsList.map { it.disc }.distinct().joinToString(", ")
-                                    val clientWithoutPhone = targetClients.find { it.phones.isEmpty() }
+                                    pendingDisciplinesText = if (isInfoMode) {
+                                        "Informativa"
+                                    } else {
+                                        chosenOptsList.map { it.disc }.distinct().joinToString(", ")
+                                    }
+                                    val activeRoutes = allRoutes.filter {
+                                        (selectedWizardRouteStates[it] ?: RouteSelectionState.NONE) != RouteSelectionState.NONE
+                                    }
+                                    val needsPhone = activeRoutes.any { it == Route.SIM || it == Route.TWILIO }
+                                    val needsPairing = activeRoutes.any { it == Route.APP_DIRETO } ||
+                                        activeRoutes.any { selectedWizardRouteStates[it] == RouteSelectionState.ENCRYPTED }
+                                    val noPhoneClients = if (needsPhone) targetClients.filter { it.phones.isEmpty() } else emptyList()
+                                    val unpairedClients = if (needsPairing) targetClients.filter { it.link == null } else emptyList()
+                                    val unreadyClientIds = (noPhoneClients.map { it.id } + unpairedClients.map { it.id }).toSet()
 
-                                    if (clientWithoutPhone != null) {
-                                        missingPhoneClientPrompt = clientWithoutPhone
+                                    pendingIgnoreNoPhone = false
+                                    pendingCreatePendingNoPhone = false
+
+                                    if (unreadyClientIds.isNotEmpty()) {
+                                        multipleNoPhoneCount = noPhoneClients.size
+                                        multipleUnpairedCount = unpairedClients.size
+                                        showMultipleNoPhoneDialog = true
                                         showCreateWizard = false
-                                    } else if (chosenDisciplinesList.size == 2) {
+                                    } else if (!isInfoMode && chosenDisciplinesList.size == 2) {
                                         showTwoDisciplineSendOptions = true
                                     } else {
                                         showSendConfirmation = true
@@ -1990,7 +2247,11 @@ fun MessagesScreen(
                             },
                             enabled = canSend,
                             modifier = Modifier.wrapContentWidth(),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isInfoMode) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                contentColor = if (isInfoMode) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onPrimary
+                            )
                         ) {
                             Text(if (isScheduledFuture) "Agendar" else "Enviar", maxLines = 1, fontSize = 11.sp)
                         }
@@ -2106,6 +2367,105 @@ fun MessagesScreen(
         )
     }
 
+    // Multiple clients without phone number dialog (non-exclusive checkboxes)
+    if (showMultipleNoPhoneDialog) {
+        var checkIgnore by remember { mutableStateOf(false) }
+        var checkCreatePending by remember { mutableStateOf(false) }
+        val chosenDisciplinesList = selectedDisciplinesMap.filter { it.value }.keys.toList()
+        AlertDialog(
+            onDismissRequest = {
+                showMultipleNoPhoneDialog = false
+                showCreateWizard = true
+            },
+            title = { Text("Clientes Sem Número ou Não Emparelhados", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Existem clientes que ainda não podem receber pelas rotas selecionadas:",
+                        fontSize = 12.sp
+                    )
+                    if (multipleNoPhoneCount > 0) {
+                        Text(
+                            text = "• $multipleNoPhoneCount sem número de telemóvel",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (multipleUnpairedCount > 0) {
+                        Text(
+                            text = "• $multipleUnpairedCount não emparelhado(s) com o operador",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Text(
+                        text = "Como deseja proceder?",
+                        fontSize = 12.sp
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { checkIgnore = !checkIgnore },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checkIgnore,
+                            onCheckedChange = { checkIgnore = it }
+                        )
+                        Text(
+                            text = "Prosseguir ignorando os clientes sem número / não emparelhados",
+                            fontSize = 12.sp
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { checkCreatePending = !checkCreatePending },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checkCreatePending,
+                            onCheckedChange = { checkCreatePending = it }
+                        )
+                        Text(
+                            text = "Criar um card em Pendentes apenas com esses clientes",
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = checkIgnore || checkCreatePending,
+                    onClick = {
+                        pendingIgnoreNoPhone = checkIgnore
+                        pendingCreatePendingNoPhone = checkCreatePending
+                        showMultipleNoPhoneDialog = false
+                        if (wizardMessageMode != "INFORMATIVA" && chosenDisciplinesList.size == 2) {
+                            showTwoDisciplineSendOptions = true
+                        } else {
+                            showSendConfirmation = true
+                        }
+                    }
+                ) {
+                    Text("Confirmar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showMultipleNoPhoneDialog = false
+                        showCreateWizard = true
+                    }
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
     // Missing phone prompt dialog
     missingPhoneClientPrompt?.let { client ->
         var newNumber by remember { mutableStateOf("") }
@@ -2185,11 +2545,17 @@ fun MessagesScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    val chosenInsts = viewModel.configuredInstitutions.filter { selectedInstitutions[it] == true }
+                    val isConfirmInfoMode = wizardMessageMode == "INFORMATIVA"
+                    val chosenInsts = if (isConfirmInfoMode) {
+                        viewModel.configuredInstitutions.filter { infoSelectedInstitutions[it] == true }
+                    } else {
+                        viewModel.configuredInstitutions.filter { selectedInstitutions[it] == true }
+                    }
+                    val confirmSelection = if (isConfirmInfoMode) infoClientSelectionState else clientSelectionState
                     val targetIds = if (pendingTargetClientIds.isNotEmpty()) pendingTargetClientIds else {
                         viewModel.clients.filter { c ->
                             (chosenInsts.isEmpty() || c.institutions.any { inst -> chosenInsts.contains(inst) }) &&
-                            (clientSelectionState[c.id] != false)
+                            (confirmSelection[c.id] != false)
                         }.map { it.id }
                     }
 
@@ -2233,6 +2599,69 @@ fun MessagesScreen(
                     val isTwoSeparateDiscMessages = selectedDistinctDiscs.size == 2 && messageTextInputSecond.isNotBlank()
                     val targetClientsById = viewModel.clients.associateBy { it.id }
 
+                    fun canClientReceiveOnRoute(client: Client, route: Route, encrypt: Boolean): Boolean {
+                        val hasPhone = client.phones.isNotEmpty()
+                        val isPaired = client.link != null
+                        return when (route) {
+                            Route.SIM, Route.TWILIO -> if (encrypt) hasPhone && isPaired else hasPhone
+                            Route.APP_DIRETO, Route.DIRECT_ENCRYPTED -> isPaired
+                            else -> hasPhone
+                        }
+                    }
+
+                    fun dispatchBucket(
+                        ids: List<Int>,
+                        msgText: String,
+                        msgTs: Long,
+                        instList: List<String>,
+                        discStr: String
+                    ) {
+                        val hasNoPhoneChoice = pendingIgnoreNoPhone || pendingCreatePendingNoPhone
+                        val routePairs = plainRoutes.map { it to false } + encryptedRoutes.map { it to true }
+                        if (!hasNoPhoneChoice) {
+                            val optBatchId = UUID.randomUUID().toString()
+                            if (plainRoutes.isNotEmpty()) {
+                                viewModel.createScheduledMessage(ids, msgText, msgTs, instList, discStr, false, plainRoutes, false, batchId = optBatchId)
+                            }
+                            if (encryptedRoutes.isNotEmpty()) {
+                                viewModel.createScheduledMessage(ids, msgText, msgTs, instList, discStr, false, encryptedRoutes, true, batchId = optBatchId)
+                            }
+                            return
+                        }
+                        val sharedBatchId = UUID.randomUUID().toString()
+                        routePairs.forEach { (route, encrypt) ->
+                            val readyIds = ids.filter { cid ->
+                                targetClientsById[cid]?.let { canClientReceiveOnRoute(it, route, encrypt) } == true
+                            }
+                            val unreadyIds = ids.filterNot { it in readyIds }
+                            if (pendingIgnoreNoPhone && readyIds.isNotEmpty()) {
+                                viewModel.createScheduledMessage(
+                                    clientIds = readyIds,
+                                    text = msgText,
+                                    scheduledTimestamp = msgTs,
+                                    institutions = instList,
+                                    discipline = discStr,
+                                    forceNow = false,
+                                    routes = listOf(route),
+                                    encrypt = encrypt,
+                                    batchId = sharedBatchId
+                                )
+                            }
+                            if (pendingCreatePendingNoPhone && unreadyIds.isNotEmpty()) {
+                                viewModel.createPendingMessagesForNoPhone(
+                                    clientIds = unreadyIds,
+                                    text = msgText,
+                                    scheduledTimestamp = msgTs,
+                                    institutions = instList,
+                                    discipline = discStr,
+                                    routes = listOf(route),
+                                    encrypt = encrypt,
+                                    batchId = sharedBatchId
+                                )
+                            }
+                        }
+                    }
+
                     if (selectedOpts.isNotEmpty()) {
                         selectedOpts.forEach { opt ->
                             val optTargetIds = targetIds.filter { cid ->
@@ -2247,49 +2676,27 @@ fun MessagesScreen(
                             } else {
                                 timestamp
                             }
-                            val optBatchId = UUID.randomUUID().toString()
-                            if (plainRoutes.isNotEmpty()) {
-                                viewModel.createScheduledMessage(
-                                    clientIds = optTargetIds,
-                                    text = msgText,
-                                    scheduledTimestamp = msgTimestamp,
-                                    institutions = listOf(opt.inst),
-                                    discipline = opt.disc,
-                                    forceNow = false,
-                                    routes = plainRoutes,
-                                    encrypt = false,
-                                    batchId = optBatchId
-                                )
-                            }
-                            if (encryptedRoutes.isNotEmpty()) {
-                                viewModel.createScheduledMessage(
-                                    clientIds = optTargetIds,
-                                    text = msgText,
-                                    scheduledTimestamp = msgTimestamp,
-                                    institutions = listOf(opt.inst),
-                                    discipline = opt.disc,
-                                    forceNow = false,
-                                    routes = encryptedRoutes,
-                                    encrypt = true,
-                                    batchId = optBatchId
-                                )
-                            }
+                            dispatchBucket(optTargetIds, msgText, msgTimestamp, listOf(opt.inst), opt.disc)
                         }
                     } else {
-                        val sharedBatchId = UUID.randomUUID().toString()
                         val discStr = pendingDisciplinesText
-                        if (plainRoutes.isNotEmpty()) {
-                            viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false, plainRoutes, false, batchId = sharedBatchId)
-                        }
-                        if (encryptedRoutes.isNotEmpty()) {
-                            viewModel.createScheduledMessage(targetIds, messageTextInput, timestamp, chosenInsts, discStr, false, encryptedRoutes, true, batchId = sharedBatchId)
-                        }
+                        val bodyToSend = if (isConfirmInfoMode) infoMessageText else messageTextInput
+                        dispatchBucket(targetIds, bodyToSend, timestamp, chosenInsts, discStr)
                     }
 
+                    pendingIgnoreNoPhone = false
+                    pendingCreatePendingNoPhone = false
                     showSendConfirmation = false
                     showCreateWizard = false
-                    messageTextInput = ""
-                    messageTextInputSecond = ""
+                    if (isConfirmInfoMode) {
+                        infoSelectedInstitutions.clear()
+                        selectedInfoCourses.clear()
+                        infoClientSelectionState.clear()
+                        infoMessageText = ""
+                    } else {
+                        messageTextInput = ""
+                        messageTextInputSecond = ""
+                    }
                 }) {
                     Text("Confirmar", maxLines = 1)
                 }
@@ -2302,6 +2709,46 @@ fun MessagesScreen(
         )
     }
 }
+
+    // Mode switch confirmation dialog (clears leaving mode completely)
+    pendingModeSwitch?.let { targetMode ->
+        val leavingLabel = if (wizardMessageMode == "INFORMATIVA") "Informativa" else "Mattaatta"
+        val targetLabel = if (targetMode == "INFORMATIVA") "Informativa" else "Mattaatta"
+        AlertDialog(
+            onDismissRequest = { pendingModeSwitch = null },
+            title = { Text("Mudar para $targetLabel", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Tudo o que foi selecionado e escrito em $leavingLabel será limpo. Deseja continuar?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (wizardMessageMode == "INFORMATIVA") {
+                            infoSelectedInstitutions.clear()
+                            selectedInfoCourses.clear()
+                            infoClientSelectionState.clear()
+                            infoMessageText = ""
+                        } else {
+                            selectedInstitutions.clear()
+                            selectedDisciplinesMap.clear()
+                            clientSelectionState.clear()
+                            messageTextInput = ""
+                            messageTextInputSecond = ""
+                        }
+                        wizardMessageMode = targetMode
+                        pendingModeSwitch = null
+                    }
+                ) {
+                    Text("Confirmar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingModeSwitch = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
 
     // View Draft Dialog
     viewDraftDialog?.let { draft ->
@@ -2354,17 +2801,11 @@ fun MessagesScreen(
     viewBatchDialog?.let { batchSnapshot ->
         val clientsById = remember(viewModel.clients) { viewModel.clients.associateBy { it.id } }
         val liveBatch = remember(viewModel.messages, clientsById, batchSnapshot.id) {
-            SentMessageBatchHelper.groupMessages(
-                viewModel.messages.filter {
-                    val key = it.batchId?.takeIf { b -> b.isNotBlank() } ?: "single_${it.id}"
-                    key == batchSnapshot.id
-                },
-                clientsById
-            ).firstOrNull() ?: batchSnapshot
+            SentMessageBatchHelper.groupMessages(viewModel.messages, clientsById)
+                .firstOrNull { it.id == batchSnapshot.id } ?: batchSnapshot
         }
         val discLabel = liveBatch.disciplines.joinToString(", ").ifBlank { "Geral" }
         val instLabel = liveBatch.institutions.joinToString(", ").ifBlank { "Geral" }
-        val routesLabel = liveBatch.routes.joinToString(", ") { routeLabels[it] ?: it.name }
         val formattedDate = sdf.format(Date(liveBatch.timestamp))
         val uniqueTexts = liveBatch.messages.map { it.text }.distinct()
         val pendingCount = liveBatch.messages.count { !it.delivered }
@@ -2398,10 +2839,16 @@ fun MessagesScreen(
                         // Summary card
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Disciplina: $discLabel", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = discLabel,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                                 Text("Instituição: $instLabel", fontSize = 12.sp)
                                 Text("Data/Hora: $formattedDate", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Rotas usadas: $routesLabel", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = "Estado de entrega: ${liveBatch.deliveryPercent}% (${liveBatch.deliveredCount}/${liveBatch.totalCount} entregue(s))",
@@ -2435,23 +2882,19 @@ fun MessagesScreen(
                         // Message contents
                         Text("Conteúdo da(s) Mensagem(ns)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         uniqueTexts.forEachIndexed { idx, content ->
-                            val msgDiscs = liveBatch.messages
-                                .filter { it.text == content }
-                                .flatMap { m -> m.disciplines.ifEmpty { clientsById[m.clientId]?.disciplines.orEmpty() } }
-                                .distinct()
-                                .joinToString(", ")
-                                .ifBlank { "Geral" }
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = if (uniqueTexts.size > 1) "Mensagem ${idx + 1} • $msgDiscs" else "Disciplina(s): $msgDiscs",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    if (uniqueTexts.size > 1) {
+                                        Text(
+                                            text = "Mensagem ${idx + 1}",
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     Text(content, fontSize = 13.sp)
                                 }
                             }
@@ -2492,15 +2935,11 @@ fun MessagesScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Spacer(modifier = Modifier.width(frozenWidth))
-                                        Text("Disciplina", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(130.dp))
-                                        Text("Rota", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(110.dp))
-                                        Text("Estado", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(110.dp))
+                                        Text("Estado", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, modifier = Modifier.width(92.dp))
+                                        Text("Rota", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, modifier = Modifier.width(80.dp))
                                     }
                                     HorizontalDivider()
                                     liveBatch.messages.forEachIndexed { rowIdx, msg ->
-                                        val discText = msg.disciplines
-                                            .joinToString(", ")
-                                            .ifBlank { "Geral" }
                                         val routeText = routeLabels[msg.route] ?: msg.route.name
                                         val statusText = if (msg.delivered) "✅ Entregue" else "⏳ Pendente"
                                         val bgColor = if (rowIdx % 2 == 0) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -2512,15 +2951,15 @@ fun MessagesScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Spacer(modifier = Modifier.width(frozenWidth))
-                                            Text(discText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(130.dp))
-                                            Text(routeText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(110.dp))
                                             Text(
                                                 statusText,
-                                                fontSize = 12.sp,
+                                                fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
                                                 color = if (msg.delivered) MattaattaColors.Success else MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.width(110.dp)
+                                                modifier = Modifier.width(92.dp)
                                             )
+                                            Text(routeText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(80.dp))
                                         }
                                         HorizontalDivider()
                                     }
@@ -2543,22 +2982,46 @@ fun MessagesScreen(
                                         liveBatch.messages.forEachIndexed { rowIdx, msg ->
                                             val client = clientsById[msg.clientId]
                                             val clientName = client?.name ?: "Cliente #${msg.clientId}"
+                                            val missingPhone = client == null || client.phones.isEmpty()
+                                            val unpaired = client == null || client.link == null
+                                            val needsAttention = missingPhone || unpaired
                                             val bgColor = if (rowIdx % 2 == 0) frozenSurfaceEven else frozenSurfaceOdd
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(rowHeight)
                                                     .background(bgColor)
+                                                    .clickable(enabled = client != null) {
+                                                        if (client != null) {
+                                                            viewBatchDialog = null
+                                                            viewModel.navigateTo(com.mattaatta.viewmodel.Screen.CLIENT_DETAIL, client.id)
+                                                        }
+                                                    }
                                                     .padding(horizontal = 6.dp),
                                                 contentAlignment = Alignment.CenterStart
                                             ) {
-                                                Text(
-                                                    clientName,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text(
+                                                        clientName,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = if (client != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    if (needsAttention) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.WarningAmber,
+                                                            contentDescription = "Sem número ou não emparelhado",
+                                                            tint = Color(0xFFF59E0B),
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                             HorizontalDivider()
                                         }
@@ -3287,7 +3750,7 @@ fun RouteChipWithLockBadge(
 }
 
 @Composable
-private fun EncryptionPadlockIcon(
+internal fun EncryptionPadlockIcon(
     locked: Boolean,
     modifier: Modifier = Modifier,
     unlockedColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,

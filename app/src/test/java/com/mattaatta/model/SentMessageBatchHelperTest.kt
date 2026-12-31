@@ -35,20 +35,18 @@ class SentMessageBatchHelperTest {
         )
 
         val batches = SentMessageBatchHelper.groupMessages(msgs, clients)
-        assertEquals(3, batches.size)
+        assertEquals(2, batches.size)
 
-        val mathEarly = batches.find { it.institutions == listOf("UEM") && it.disciplines == listOf("Matemática") && it.totalCount == 2 }
-        assertEquals(2, mathEarly?.deliveredCount)
-        assertEquals(100, mathEarly?.deliveryPercent)
-        assertEquals(listOf(Route.APP_DIRETO, Route.SIM).toSet(), mathEarly?.routes?.toSet())
+        val math = batches.find { it.institutions == listOf("UEM") && it.disciplines == listOf("Matemática") }
+        assertEquals(3, math?.totalCount)
+        assertEquals(3, math?.deliveredCount)
+        assertEquals(100, math?.deliveryPercent)
+        assertEquals(listOf(Route.APP_DIRETO, Route.SIM).toSet(), math?.routes?.toSet())
 
         val physics = batches.find { it.institutions == listOf("UP") && it.disciplines == listOf("Física") }
         assertEquals(2, physics?.totalCount)
         assertEquals(1, physics?.deliveredCount)
         assertEquals(50, physics?.deliveryPercent)
-
-        val mathLater = batches.find { it.institutions == listOf("UEM") && it.disciplines == listOf("Matemática") && it.totalCount == 1 }
-        assertEquals(100, mathLater?.deliveryPercent)
     }
 
     @Test

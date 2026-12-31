@@ -94,50 +94,70 @@ class ScheduledMessageWorker(
             for (clientId in target.clientIds.distinct()) {
                 val client = clientsById[clientId]
                 val link = client?.link
-                val phone = client?.phones?.firstOrNull()?.number
                 for (route in routes) {
                     val shouldEncrypt = target.encrypted || route == Route.DIRECT_ENCRYPTED
                     val actualRoute = if (shouldEncrypt && route == Route.APP_DIRETO) Route.DIRECT_ENCRYPTED else route
+                    val smsTargets: List<String?> = if (actualRoute == Route.SIM && client != null) {
+                        val resolved = com.mattaatta.model.PhoneTargetResolver.resolveSmsTargets(client.phones, shouldEncrypt)
+                        if (resolved.isEmpty()) continue
+                        resolved
+                    } else {
+                        listOf(client?.phones?.firstOrNull()?.number)
+                    }
+                    var encryptionFailed = false
                     val actualText = if (shouldEncrypt) {
                         if (link == null) {
-                            Log.w(TAG, "Skipping encrypted scheduled msg for unpaired client #$clientId")
-                            continue
+                            Log.w(TAG, "Scheduled encrypted msg saved as pending for unpaired client #$clientId")
+                            encryptionFailed = true
+                            target.text
+                        } else {
+                            val encrypted = E2eeCrypto.encrypt(target.text, link.key)
+                            if (encrypted == null) {
+                                Log.w(TAG, "Scheduled encrypted msg failed to encrypt; saved as pending for client #$clientId")
+                                encryptionFailed = true
+                                target.text
+                            } else {
+                                encrypted
+                            }
                         }
-                        E2eeCrypto.encrypt(target.text, link.key) ?: continue
                     } else {
                         target.text
                     }
 
-                    val msgId = UUID.randomUUID().toString()
-                    val delivered = when (actualRoute) {
-                        Route.SIM -> {
-                            if (phone.isNullOrBlank()) false
-                            else sendSms(applicationContext, phone, actualText, subId)
+                    for (phone in smsTargets) {
+                        val msgId = UUID.randomUUID().toString()
+                        val delivered = if (encryptionFailed) {
+                            false
+                        } else when (actualRoute) {
+                            Route.SIM -> {
+                                if (phone.isNullOrBlank()) false
+                                else sendSms(applicationContext, phone, actualText, subId)
+                            }
+                            Route.APP_DIRETO -> {
+                                if (link == null) false
+                                else pushToChannel(link.channel, msgId, cipher = null, text = actualText, route = actualRoute)
+                            }
+                            Route.DIRECT_ENCRYPTED -> {
+                                if (link == null) false
+                                else pushToChannel(link.channel, msgId, cipher = actualText, text = null, route = actualRoute)
+                            }
+                            else -> false
                         }
-                        Route.APP_DIRETO -> {
-                            if (link == null) false
-                            else pushToChannel(link.channel, msgId, cipher = null, text = actualText, route = actualRoute)
-                        }
-                        Route.DIRECT_ENCRYPTED -> {
-                            if (link == null) false
-                            else pushToChannel(link.channel, msgId, cipher = actualText, text = null, route = actualRoute)
-                        }
-                        else -> false
-                    }
 
-                    val msg = Message(
-                        id = msgId,
-                        clientId = clientId,
-                        text = actualText,
-                        sentByOperator = true,
-                        timestamp = System.currentTimeMillis(),
-                        route = actualRoute,
-                        delivered = delivered,
-                        batchId = batchId,
-                        disciplines = discList.ifEmpty { client?.disciplines.orEmpty() },
-                        institutions = instList.ifEmpty { client?.institutions.orEmpty() }
-                    )
-                    messageRepo.insertMessage(msg)
+                        val msg = Message(
+                            id = msgId,
+                            clientId = clientId,
+                            text = actualText,
+                            sentByOperator = true,
+                            timestamp = System.currentTimeMillis(),
+                            route = actualRoute,
+                            delivered = delivered,
+                            batchId = batchId,
+                            disciplines = discList.ifEmpty { client?.disciplines.orEmpty() },
+                            institutions = instList.ifEmpty { client?.institutions.orEmpty() }
+                        )
+                        messageRepo.insertMessage(msg)
+                    }
                 }
             }
 
