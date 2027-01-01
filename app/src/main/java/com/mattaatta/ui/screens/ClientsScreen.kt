@@ -1017,18 +1017,28 @@ fun ClientsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Género *:", fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                        FilterChip(
-                            selected = selectedGender == com.mattaatta.model.GenderValues.FEMALE,
-                            onClick = { selectedGender = com.mattaatta.model.GenderValues.FEMALE },
-                            label = { Text("Feminino", fontSize = 11.sp) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilterChip(
-                            selected = selectedGender == com.mattaatta.model.GenderValues.MALE,
-                            onClick = { selectedGender = com.mattaatta.model.GenderValues.MALE },
-                            label = { Text("Masculino", fontSize = 11.sp) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier.clickable { selectedGender = com.mattaatta.model.GenderValues.FEMALE },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selectedGender == com.mattaatta.model.GenderValues.FEMALE,
+                                onClick = { selectedGender = com.mattaatta.model.GenderValues.FEMALE },
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text("Feminino", fontSize = 11.sp)
+                        }
+                        Row(
+                            modifier = Modifier.clickable { selectedGender = com.mattaatta.model.GenderValues.MALE },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selectedGender == com.mattaatta.model.GenderValues.MALE,
+                                onClick = { selectedGender = com.mattaatta.model.GenderValues.MALE },
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text("Masculino", fontSize = 11.sp)
+                        }
                     }
 
                     Box(
@@ -2487,18 +2497,28 @@ fun ClientsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Género *:", fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                        FilterChip(
-                            selected = editedGender == com.mattaatta.model.GenderValues.FEMALE,
-                            onClick = { editedGender = com.mattaatta.model.GenderValues.FEMALE },
-                            label = { Text("Feminino", fontSize = 11.sp) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilterChip(
-                            selected = editedGender == com.mattaatta.model.GenderValues.MALE,
-                            onClick = { editedGender = com.mattaatta.model.GenderValues.MALE },
-                            label = { Text("Masculino", fontSize = 11.sp) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier.clickable { editedGender = com.mattaatta.model.GenderValues.FEMALE },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = editedGender == com.mattaatta.model.GenderValues.FEMALE,
+                                onClick = { editedGender = com.mattaatta.model.GenderValues.FEMALE },
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text("Feminino", fontSize = 11.sp)
+                        }
+                        Row(
+                            modifier = Modifier.clickable { editedGender = com.mattaatta.model.GenderValues.MALE },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = editedGender == com.mattaatta.model.GenderValues.MALE,
+                                onClick = { editedGender = com.mattaatta.model.GenderValues.MALE },
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text("Masculino", fontSize = 11.sp)
+                        }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     val liveEditClient = viewModel.clients.firstOrNull { it.id == client.id } ?: client
@@ -2512,7 +2532,8 @@ fun ClientsScreen(
                             Text("Jogador (Tutor)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 text = editAssignedPlayer?.let {
-                                    if (it.phone.isNotBlank()) "${it.name} (${it.phone})" else it.name
+                                    val phonesText = it.formattedPhones()
+                                    if (phonesText.isNotBlank()) "${it.name} ($phonesText)" else it.name
                                 } ?: "Nenhum jogador atribuído",
                                 fontSize = 10.sp,
                                 color = if (editAssignedPlayer != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -2602,13 +2623,9 @@ fun ClientsScreen(
                                                 ),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = if (addPhoneEncrypted) Icons.Default.Lock else Icons.Default.LockOpen,
-                                                contentDescription = "Cadeado",
-                                                tint = if (addPhoneEncrypted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier
-                                                    .size(14.dp)
-                                                    .then(if (!addPhoneEncrypted) Modifier.graphicsLayer(scaleX = -1f) else Modifier)
+                                            EncryptionPadlockIcon(
+                                                locked = addPhoneEncrypted,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                         // 3. Tick (Validate & Save)
@@ -2712,14 +2729,11 @@ fun ClientsScreen(
                                                     modifier = Modifier.weight(1f),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    // Padlock icon with long-click toggle
-                                                    Icon(
-                                                        imageVector = if (p.encrypted) Icons.Default.Lock else Icons.Default.LockOpen,
-                                                        contentDescription = "Cadeado",
-                                                        tint = if (p.encrypted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    // Padlock icon with long-click toggle (same icon as route badges)
+                                                    EncryptionPadlockIcon(
+                                                        locked = p.encrypted,
                                                         modifier = Modifier
-                                                            .size(16.dp)
-                                                            .then(if (!p.encrypted) Modifier.graphicsLayer(scaleX = -1f) else Modifier)
+                                                            .size(18.dp)
                                                             .combinedClickable(
                                                                 onClick = {},
                                                                 onLongClick = {
@@ -3024,8 +3038,9 @@ fun ClientsScreen(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (player.phone.isNotBlank()) {
-                        Text("📞 ${player.phone}", fontSize = 13.sp)
+                    val playerPhonesText = player.formattedPhones()
+                    if (playerPhonesText.isNotBlank()) {
+                        Text("📞 $playerPhonesText", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     } else {
                         Text("Sem telefone registado.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -3126,8 +3141,9 @@ fun ClientsScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(player.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        if (player.phone.isNotBlank()) {
-                                            Text("📞 ${player.phone}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        val playerPhonesLine = player.formattedPhones()
+                                        if (playerPhonesLine.isNotBlank()) {
+                                            Text("📞 $playerPhonesLine", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         if (conflict != null) {
                                             Text(

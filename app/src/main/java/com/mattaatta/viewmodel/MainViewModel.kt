@@ -1334,7 +1334,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadPlayersFromPrefs(): List<com.mattaatta.model.Player> {
         val json = prefs.getString("saved_players_json", null) ?: return emptyList()
         val type = object : TypeToken<List<com.mattaatta.model.Player>>() {}.type
-        return try { gson.fromJson(json, type) ?: emptyList() } catch (e: Exception) { emptyList() }
+        return try {
+            val raw: List<com.mattaatta.model.Player> = gson.fromJson(json, type) ?: emptyList()
+            // Gson pode injetar null em campos novos (como `gender`) de registos antigos
+            raw.map { p ->
+                val safeId: String = (p.id as String?).orEmpty().ifBlank { UUID.randomUUID().toString() }
+                val safeName: String = (p.name as String?).orEmpty()
+                val safePhone: String = (p.phone as String?).orEmpty()
+                val safePhone2: String = (p.phone2 as String?).orEmpty()
+                val safeGender: String = (p.gender as String?).orEmpty()
+                p.copy(id = safeId, name = safeName, phone = safePhone, gender = safeGender, phone2 = safePhone2)
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     fun getPlayerById(playerId: String?): com.mattaatta.model.Player? {
@@ -1342,14 +1355,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return players.firstOrNull { it.id == playerId }
     }
 
-    fun addPlayer(name: String, phone: String, gender: String): Boolean {
+    fun addPlayer(name: String, phone: String, gender: String, phone2: String = ""): Boolean {
         val cleanName = name.trim()
         if (cleanName.isBlank() || !com.mattaatta.model.GenderValues.isValid(gender)) return false
         val newPlayer = com.mattaatta.model.Player(
             id = UUID.randomUUID().toString(),
             name = cleanName,
             phone = phone.trim(),
-            gender = gender
+            gender = gender,
+            phone2 = phone2.trim()
         )
         players = players + newPlayer
         savePlayersToPrefs()
@@ -1357,11 +1371,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    fun updatePlayer(playerId: String, name: String, phone: String, gender: String): Boolean {
+    fun updatePlayer(playerId: String, name: String, phone: String, gender: String, phone2: String = ""): Boolean {
         val cleanName = name.trim()
         if (cleanName.isBlank() || !com.mattaatta.model.GenderValues.isValid(gender)) return false
         players = players.map {
-            if (it.id == playerId) it.copy(name = cleanName, phone = phone.trim(), gender = gender) else it
+            if (it.id == playerId) it.copy(name = cleanName, phone = phone.trim(), gender = gender, phone2 = phone2.trim()) else it
         }
         savePlayersToPrefs()
         // Desassocia automaticamente clientes cujo género deixou de ser compatível

@@ -1929,6 +1929,7 @@ fun SettingsScreen(
     if (showPlayersDialog) {
         var newPlayerName by remember { mutableStateOf("") }
         var newPlayerPhone by remember { mutableStateOf("") }
+        var newPlayerPhone2 by remember { mutableStateOf("") }
         var newPlayerGender by remember { mutableStateOf("") }
         var playerFeedback by remember { mutableStateOf<String?>(null) }
 
@@ -1956,37 +1957,69 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = newPlayerPhone,
-                        onValueChange = { newPlayerPhone = it },
-                        label = { Text("Telefone (opcional)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("Género *", fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
-                            selected = newPlayerGender == com.mattaatta.model.GenderValues.FEMALE,
-                            onClick = {
-                                newPlayerGender = com.mattaatta.model.GenderValues.FEMALE
-                                playerFeedback = null
-                            },
-                            label = { Text("Feminino", fontSize = 12.sp) },
+                        OutlinedTextField(
+                            value = newPlayerPhone,
+                            onValueChange = { newPlayerPhone = it },
+                            label = { Text("Telemóvel 1") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             modifier = Modifier.weight(1f)
                         )
-                        FilterChip(
-                            selected = newPlayerGender == com.mattaatta.model.GenderValues.MALE,
-                            onClick = {
-                                newPlayerGender = com.mattaatta.model.GenderValues.MALE
-                                playerFeedback = null
-                            },
-                            label = { Text("Masculino", fontSize = 12.sp) },
+                        OutlinedTextField(
+                            value = newPlayerPhone2,
+                            onValueChange = { newPlayerPhone2 = it },
+                            label = { Text("Telemóvel 2") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Género *:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Row(
+                            modifier = Modifier
+                                .clickable {
+                                    newPlayerGender = com.mattaatta.model.GenderValues.FEMALE
+                                    playerFeedback = null
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = newPlayerGender == com.mattaatta.model.GenderValues.FEMALE,
+                                onClick = {
+                                    newPlayerGender = com.mattaatta.model.GenderValues.FEMALE
+                                    playerFeedback = null
+                                },
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text("Feminino", fontSize = 12.sp)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clickable {
+                                    newPlayerGender = com.mattaatta.model.GenderValues.MALE
+                                    playerFeedback = null
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = newPlayerGender == com.mattaatta.model.GenderValues.MALE,
+                                onClick = {
+                                    newPlayerGender = com.mattaatta.model.GenderValues.MALE
+                                    playerFeedback = null
+                                },
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text("Masculino", fontSize = 12.sp)
+                        }
                     }
                     playerFeedback?.let {
                         Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
@@ -1997,9 +2030,10 @@ fun SettingsScreen(
                                 playerFeedback = "Introduza o nome do jogador."
                             } else if (!com.mattaatta.model.GenderValues.isValid(newPlayerGender)) {
                                 playerFeedback = "Selecione o género (Feminino ou Masculino)."
-                            } else if (viewModel.addPlayer(newPlayerName, newPlayerPhone, newPlayerGender)) {
+                            } else if (viewModel.addPlayer(newPlayerName, newPlayerPhone, newPlayerGender, newPlayerPhone2)) {
                                 newPlayerName = ""
                                 newPlayerPhone = ""
+                                newPlayerPhone2 = ""
                                 newPlayerGender = ""
                                 playerFeedback = null
                             }
@@ -2054,8 +2088,9 @@ fun SettingsScreen(
                                                 MaterialTheme.colorScheme.error
                                             }
                                         )
-                                        if (player.phone.isNotBlank()) {
-                                            Text("📞 ${player.phone}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        val pPhones = player.formattedPhones()
+                                        if (pPhones.isNotBlank()) {
+                                            Text("📞 $pPhones", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                         }
                                         Text(
                                             "$assignedCount cliente(s) tutelado(s)",
@@ -2105,6 +2140,7 @@ fun SettingsScreen(
     playerToEdit?.let { player ->
         var editName by remember(player.id) { mutableStateOf(player.name) }
         var editPhone by remember(player.id) { mutableStateOf(player.phone) }
+        var editPhone2 by remember(player.id) { mutableStateOf(player.phone2) }
         var editGender by remember(player.id) { mutableStateOf(player.gender) }
         AlertDialog(
             onDismissRequest = { playerToEdit = null },
@@ -2118,31 +2154,55 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = editPhone,
-                        onValueChange = { editPhone = it },
-                        label = { Text("Telefone (opcional)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("Género *", fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
-                            selected = editGender == com.mattaatta.model.GenderValues.FEMALE,
-                            onClick = { editGender = com.mattaatta.model.GenderValues.FEMALE },
-                            label = { Text("Feminino", fontSize = 12.sp) },
+                        OutlinedTextField(
+                            value = editPhone,
+                            onValueChange = { editPhone = it },
+                            label = { Text("Telemóvel 1") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             modifier = Modifier.weight(1f)
                         )
-                        FilterChip(
-                            selected = editGender == com.mattaatta.model.GenderValues.MALE,
-                            onClick = { editGender = com.mattaatta.model.GenderValues.MALE },
-                            label = { Text("Masculino", fontSize = 12.sp) },
+                        OutlinedTextField(
+                            value = editPhone2,
+                            onValueChange = { editPhone2 = it },
+                            label = { Text("Telemóvel 2") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Género *:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Row(
+                            modifier = Modifier.clickable { editGender = com.mattaatta.model.GenderValues.FEMALE },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = editGender == com.mattaatta.model.GenderValues.FEMALE,
+                                onClick = { editGender = com.mattaatta.model.GenderValues.FEMALE },
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text("Feminino", fontSize = 12.sp)
+                        }
+                        Row(
+                            modifier = Modifier.clickable { editGender = com.mattaatta.model.GenderValues.MALE },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = editGender == com.mattaatta.model.GenderValues.MALE,
+                                onClick = { editGender = com.mattaatta.model.GenderValues.MALE },
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text("Masculino", fontSize = 12.sp)
+                        }
                     }
                 }
             },
@@ -2150,7 +2210,7 @@ fun SettingsScreen(
                 Button(
                     enabled = editName.isNotBlank() && com.mattaatta.model.GenderValues.isValid(editGender),
                     onClick = {
-                        viewModel.updatePlayer(player.id, editName, editPhone, editGender)
+                        viewModel.updatePlayer(player.id, editName, editPhone, editGender, editPhone2)
                         playerToEdit = null
                     }
                 ) {

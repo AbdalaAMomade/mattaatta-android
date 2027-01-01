@@ -80,4 +80,23 @@ class PlayerAssignmentHelperTest {
         org.junit.Assert.assertFalse(PlayerAssignmentHelper.isGenderCompatible(GenderValues.UNSET, GenderValues.FEMALE))
         org.junit.Assert.assertFalse(PlayerAssignmentHelper.isGenderCompatible(GenderValues.FEMALE, GenderValues.UNSET))
     }
+
+    @Test
+    fun enforcesThreeHourGapOnSameDay() {
+        val instCourses = mapOf("UEM" to listOf("Informática"))
+        val schedules = mapOf(
+            "UEM::Informática::A" to "20-12-2026 09:00",
+            "UEM::Informática::B" to "20-12-2026 12:00", // exatamente 3h -> conflito
+            "UEM::Informática::C" to "20-12-2026 12:01", // > 3h -> permitido
+            "UEM::Informática::D" to "20-12-2026 14:00"  // 5h -> permitido
+        )
+        val c1 = client(1, "Ana", "UEM", "Informática", "A", playerId = "p1")
+        val cExact3h = client(2, "Bia", "UEM", "Informática", "B")
+        val cJustOver3h = client(3, "Clara", "UEM", "Informática", "C")
+        val c5h = client(4, "Diana", "UEM", "Informática", "D")
+
+        assertNotNull(PlayerAssignmentHelper.findScheduleConflict(cExact3h, "p1", listOf(c1, cExact3h), instCourses, schedules))
+        assertNull(PlayerAssignmentHelper.findScheduleConflict(cJustOver3h, "p1", listOf(c1, cJustOver3h), instCourses, schedules))
+        assertNull(PlayerAssignmentHelper.findScheduleConflict(c5h, "p1", listOf(c1, c5h), instCourses, schedules))
+    }
 }

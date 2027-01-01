@@ -449,9 +449,9 @@ object GenderValues {
     const val FEMALE = "FEMALE"
     const val MALE = "MALE"
 
-    fun isValid(value: String): Boolean = value == FEMALE || value == MALE
+    fun isValid(value: String?): Boolean = value == FEMALE || value == MALE
 
-    fun label(value: String): String = when (value) {
+    fun label(value: String?): String = when (value) {
         FEMALE -> "Feminino"
         MALE -> "Masculino"
         else -> "Não definido"
@@ -462,14 +462,52 @@ data class Player(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val phone: String = "",
-    val gender: String = ""
-)
+    val gender: String = "",
+    val phone2: String = ""
+) {
+    fun allPhones(): List<String> = listOf(phone, phone2)
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+
+    fun formattedPhones(): String = allPhones().joinToString(" • ")
+}
 
 object PlayerAssignmentHelper {
-    fun isGenderCompatible(clientGender: String, playerGender: String): Boolean =
+    const val MIN_GAP_MINUTES_EXCLUSIVE = 180L
+
+    private val scheduleFormatters = listOf(
+        java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"),
+        java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"),
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    )
+
+    fun isGenderCompatible(clientGender: String?, playerGender: String?): Boolean =
         GenderValues.isValid(clientGender) && clientGender == playerGender
+
     private fun normalizeSchedule(raw: String): String =
         raw.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+    internal fun parseScheduleDateTime(raw: String): java.time.LocalDateTime? {
+        val cleaned = raw.trim().replace(Regex("\\s+"), " ")
+        for (fmt in scheduleFormatters) {
+            try {
+                return java.time.LocalDateTime.parse(cleaned, fmt)
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    internal fun schedulesConflict(scheduleA: String, scheduleB: String): Boolean {
+        val dtA = parseScheduleDateTime(scheduleA)
+        val dtB = parseScheduleDateTime(scheduleB)
+        if (dtA != null && dtB != null) {
+            if (dtA.toLocalDate() != dtB.toLocalDate()) return false
+            val diffMinutes = kotlin.math.abs(java.time.Duration.between(dtA, dtB).toMinutes())
+            return diffMinutes <= MIN_GAP_MINUTES_EXCLUSIVE
+        }
+        return normalizeSchedule(scheduleA) == normalizeSchedule(scheduleB)
+    }
 
     fun collectClientSchedules(
         client: Client,
@@ -503,7 +541,8 @@ object PlayerAssignmentHelper {
 
     /**
      * Devolve o primeiro cliente ativo que já tenha [playerId] atribuído e um horário
-     * de exame coincidente com [targetClient], ou `null` se não houver conflito.
+     * de exame no mesmo dia com diferença ≤ 3 horas (180 min) em relação a [targetClient],
+     * ou `null` se não houver conflito.
      */
     fun findScheduleConflict(
         targetClient: Client,
@@ -517,9 +556,12 @@ object PlayerAssignmentHelper {
         for (other in allClients) {
             if (other.id == targetClient.id || !other.active || other.playerId != playerId) continue
             val otherSchedules = collectClientSchedules(other, institutionCourses, disciplineSchedules)
-            val overlap = targetSchedules.firstOrNull { it in otherSchedules }
-            if (overlap != null) {
-                return other to overlap
+            for (t in targetSchedules) {
+                for (o in otherSchedules) {
+                    if (schedulesConflict(t, o)) {
+                        return other to o
+                    }
+                }
             }
         }
         return null
