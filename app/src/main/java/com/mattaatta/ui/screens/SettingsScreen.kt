@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -100,6 +101,7 @@ fun SettingsScreen(
     // Dialog states
     var showInstitutionsDialog by remember { mutableStateOf(false) }
     var showPlayersDialog by remember { mutableStateOf(false) }
+    var showAddPlayerDialog by remember { mutableStateOf(false) }
     var longClickedPlayerId by remember { mutableStateOf<String?>(null) }
     var playerToEdit by remember { mutableStateOf<com.mattaatta.model.Player?>(null) }
     var playerToDelete by remember { mutableStateOf<com.mattaatta.model.Player?>(null) }
@@ -151,6 +153,7 @@ fun SettingsScreen(
 
     val context = LocalContext.current
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
@@ -479,6 +482,175 @@ fun SettingsScreen(
                                                 onClick = { viewModel.updateSelectedSimSubscriptionId(sim.subscriptionId) }
                                             )
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 🌐 Card 4.5: Configuração de Gateways SMS (Twilio, Vonage, MessageBird)
+                if (viewModel.isOperatorMode || viewModel.isSuperOperator) {
+                    item {
+                        var isGatewayExpanded by remember { mutableStateOf(false) }
+                        var editingConfig by remember(viewModel.smsGatewayConfig) {
+                            mutableStateOf(viewModel.smsGatewayConfig)
+                        }
+                        var gatewayFeedback by remember { mutableStateOf<String?>(null) }
+                        var gatewayFeedbackIsError by remember { mutableStateOf(false) }
+                        val activeProvider = editingConfig.activeProvider
+
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { isGatewayExpanded = !isGatewayExpanded },
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "🌐 Configuração de Gateways SMS",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                        val activeCfg = viewModel.smsGatewayConfig
+                                        val statusLabel = if (activeCfg.isActiveConfigured()) "Configurado" else "Não configurado"
+                                        Text(
+                                            "Ativo: ${activeCfg.activeProvider.label} • $statusLabel",
+                                            fontSize = 11.sp,
+                                            color = if (activeCfg.isActiveConfigured()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (isGatewayExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Expandir/Colapsar"
+                                    )
+                                }
+
+                                if (isGatewayExpanded) {
+                                    Text(
+                                        "Escolha o gateway ativo usado ao enviar pela rota Gateway (credenciais guardadas de forma encriptada no telemóvel):",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        com.mattaatta.gateway.SmsGatewayProvider.entries.forEach { provider ->
+                                            val isSelected = activeProvider == provider
+                                            val configured = editingConfig.isProviderConfigured(provider)
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = {
+                                                    editingConfig = editingConfig.copy(activeProvider = provider)
+                                                    gatewayFeedback = null
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = if (configured) "${provider.label} ✓" else provider.label,
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1
+                                                    )
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+
+                                    when (activeProvider) {
+                                        com.mattaatta.gateway.SmsGatewayProvider.TWILIO -> {
+                                            OutlinedTextField(
+                                                value = editingConfig.twilioAccountSid,
+                                                onValueChange = { editingConfig = editingConfig.copy(twilioAccountSid = it); gatewayFeedback = null },
+                                                label = { Text("Account SID (AC...)") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            OutlinedTextField(
+                                                value = editingConfig.twilioAuthToken,
+                                                onValueChange = { editingConfig = editingConfig.copy(twilioAuthToken = it); gatewayFeedback = null },
+                                                label = { Text("Auth Token") },
+                                                singleLine = true,
+                                                visualTransformation = PasswordVisualTransformation(),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            OutlinedTextField(
+                                                value = editingConfig.twilioFrom,
+                                                onValueChange = { editingConfig = editingConfig.copy(twilioFrom = it); gatewayFeedback = null },
+                                                label = { Text("Remetente / Número From (ex: +15005550006)") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        com.mattaatta.gateway.SmsGatewayProvider.VONAGE -> {
+                                            OutlinedTextField(
+                                                value = editingConfig.vonageApiKey,
+                                                onValueChange = { editingConfig = editingConfig.copy(vonageApiKey = it); gatewayFeedback = null },
+                                                label = { Text("API Key") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            OutlinedTextField(
+                                                value = editingConfig.vonageApiSecret,
+                                                onValueChange = { editingConfig = editingConfig.copy(vonageApiSecret = it); gatewayFeedback = null },
+                                                label = { Text("API Secret") },
+                                                singleLine = true,
+                                                visualTransformation = PasswordVisualTransformation(),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            OutlinedTextField(
+                                                value = editingConfig.vonageFrom,
+                                                onValueChange = { editingConfig = editingConfig.copy(vonageFrom = it); gatewayFeedback = null },
+                                                label = { Text("Remetente / From (ex: Mattaatta ou número)") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        com.mattaatta.gateway.SmsGatewayProvider.MESSAGE_BIRD -> {
+                                            OutlinedTextField(
+                                                value = editingConfig.messageBirdApiKey,
+                                                onValueChange = { editingConfig = editingConfig.copy(messageBirdApiKey = it); gatewayFeedback = null },
+                                                label = { Text("API Key (AccessKey)") },
+                                                singleLine = true,
+                                                visualTransformation = PasswordVisualTransformation(),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            OutlinedTextField(
+                                                value = editingConfig.messageBirdOriginator,
+                                                onValueChange = { editingConfig = editingConfig.copy(messageBirdOriginator = it); gatewayFeedback = null },
+                                                label = { Text("Originator / Remetente (ex: Mattaatta)") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+
+                                    gatewayFeedback?.let { msg ->
+                                        Text(
+                                            text = msg,
+                                            fontSize = 11.sp,
+                                            color = if (gatewayFeedbackIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            viewModel.updateSmsGatewayConfig(editingConfig)
+                                            if (editingConfig.isActiveConfigured()) {
+                                                gatewayFeedbackIsError = false
+                                                gatewayFeedback = "Gateway ${activeProvider.label} guardado e ativado com sucesso."
+                                            } else {
+                                                gatewayFeedbackIsError = true
+                                                gatewayFeedback = "Gateway ${activeProvider.label} selecionado, mas faltam credenciais obrigatórias."
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Guardar e Ativar ${activeProvider.label}", maxLines = 1)
                                     }
                                 }
                             }
@@ -1339,6 +1511,164 @@ fun SettingsScreen(
         }
     }
 
+    // ================= PLAYERS (JOGADORES) MANAGEMENT IN-APP OVERLAY =================
+    // Rendered inside the main SettingsScreen Box (not a separate Dialog window) so the
+    // Scaffold + FloatingActionButton share the exact same coordinate space & insets as
+    // ClientsScreen and never clip behind the system navigation bar.
+    if (showPlayersDialog) {
+        androidx.activity.compose.BackHandler {
+            showPlayersDialog = false
+            longClickedPlayerId = null
+        }
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Scaffold(
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    TopAppBar(
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        title = {
+                            Text(
+                                "👥 Gestão de Jogadores (${viewModel.players.size})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(
+                                onClick = {
+                                    showPlayersDialog = false
+                                    longClickedPlayerId = null
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Fechar Gestão de Jogadores"
+                                )
+                            }
+                        }
+                    )
+                },
+                floatingActionButton = {
+                    FloatingActionButton(
+                        onClick = {
+                            longClickedPlayerId = null
+                            showAddPlayerDialog = true
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Adicionar Jogador",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (viewModel.players.isEmpty()) {
+                        Text(
+                            "Nenhum jogador registado. Toque em + para adicionar.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            "Prima longamente num jogador para Editar ou Apagar.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        viewModel.players.forEach { player ->
+                            val assignedCount = viewModel.clients.count { it.playerId == player.id }
+                            val isLongClicked = longClickedPlayerId == player.id
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = {
+                                            longClickedPlayerId = if (isLongClicked) null else player.id
+                                        }
+                                    ),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(player.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                "Género: ${com.mattaatta.model.GenderValues.label(player.gender)}",
+                                                fontSize = 11.sp,
+                                                color = if (com.mattaatta.model.GenderValues.isValid(player.gender)) {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                } else {
+                                                    MaterialTheme.colorScheme.error
+                                                },
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                "• $assignedCount cliente(s) tutelado(s)",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        val pPhones = player.formattedPhones()
+                                        if (pPhones.isNotBlank()) {
+                                            Text("📞 $pPhones", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    if (isLongClicked) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = {
+                                                    playerToEdit = player
+                                                    longClickedPlayerId = null
+                                                },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    playerToDelete = player
+                                                    longClickedPlayerId = null
+                                                },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+
     // ================= SUPER-OPERATOR CONTROL PANEL FULL-SCREEN WINDOW =================
     if (showSuperOperatorPanelDialog && viewModel.isSuperOperator) {
         LaunchedEffect(Unit) {
@@ -1925,58 +2255,82 @@ fun SettingsScreen(
         )
     }
 
-    // ================= PLAYERS (JOGADORES) MANAGEMENT DIALOG =================
-    if (showPlayersDialog) {
+    if (showAddPlayerDialog) {
         var newPlayerName by remember { mutableStateOf("") }
         var newPlayerPhone by remember { mutableStateOf("") }
         var newPlayerPhone2 by remember { mutableStateOf("") }
         var newPlayerGender by remember { mutableStateOf("") }
-        var playerFeedback by remember { mutableStateOf<String?>(null) }
-
         AlertDialog(
-            onDismissRequest = {
-                showPlayersDialog = false
-                longClickedPlayerId = null
-            },
-            title = { Text("👥 Gestão de Jogadores", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            onDismissRequest = { showAddPlayerDialog = false },
+            title = { Text("Adicionar Jogador", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 460.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = newPlayerName,
-                        onValueChange = {
-                            newPlayerName = it
-                            playerFeedback = null
-                        },
-                        label = { Text("Nome do Jogador *") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (newPlayerName.isEmpty()) {
+                            Text("Nome *", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        }
+                        BasicTextField(
+                            value = newPlayerName,
+                            onValueChange = { newPlayerName = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
-                            value = newPlayerPhone,
-                            onValueChange = { newPlayerPhone = it },
-                            label = { Text("Telemóvel 1") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = newPlayerPhone2,
-                            onValueChange = { newPlayerPhone2 = it },
-                            label = { Text("Telemóvel 2") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            modifier = Modifier.weight(1f)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (newPlayerPhone.isEmpty()) {
+                                Text("Telemóvel 1", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                            }
+                            BasicTextField(
+                                value = newPlayerPhone,
+                                onValueChange = { newPlayerPhone = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (newPlayerPhone2.isEmpty()) {
+                                Text("Telemóvel 2", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                            }
+                            BasicTextField(
+                                value = newPlayerPhone2,
+                                onValueChange = { newPlayerPhone2 = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1985,153 +2339,45 @@ fun SettingsScreen(
                     ) {
                         Text("Género *:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         Row(
-                            modifier = Modifier
-                                .clickable {
-                                    newPlayerGender = com.mattaatta.model.GenderValues.FEMALE
-                                    playerFeedback = null
-                                },
+                            modifier = Modifier.clickable { newPlayerGender = com.mattaatta.model.GenderValues.FEMALE },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
                                 selected = newPlayerGender == com.mattaatta.model.GenderValues.FEMALE,
-                                onClick = {
-                                    newPlayerGender = com.mattaatta.model.GenderValues.FEMALE
-                                    playerFeedback = null
-                                },
+                                onClick = { newPlayerGender = com.mattaatta.model.GenderValues.FEMALE },
                                 modifier = Modifier.size(28.dp)
                             )
                             Text("Feminino", fontSize = 12.sp)
                         }
                         Row(
-                            modifier = Modifier
-                                .clickable {
-                                    newPlayerGender = com.mattaatta.model.GenderValues.MALE
-                                    playerFeedback = null
-                                },
+                            modifier = Modifier.clickable { newPlayerGender = com.mattaatta.model.GenderValues.MALE },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
                                 selected = newPlayerGender == com.mattaatta.model.GenderValues.MALE,
-                                onClick = {
-                                    newPlayerGender = com.mattaatta.model.GenderValues.MALE
-                                    playerFeedback = null
-                                },
+                                onClick = { newPlayerGender = com.mattaatta.model.GenderValues.MALE },
                                 modifier = Modifier.size(28.dp)
                             )
                             Text("Masculino", fontSize = 12.sp)
                         }
                     }
-                    playerFeedback?.let {
-                        Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
-                    }
-                    Button(
-                        onClick = {
-                            if (newPlayerName.isBlank()) {
-                                playerFeedback = "Introduza o nome do jogador."
-                            } else if (!com.mattaatta.model.GenderValues.isValid(newPlayerGender)) {
-                                playerFeedback = "Selecione o género (Feminino ou Masculino)."
-                            } else if (viewModel.addPlayer(newPlayerName, newPlayerPhone, newPlayerGender, newPlayerPhone2)) {
-                                newPlayerName = ""
-                                newPlayerPhone = ""
-                                newPlayerPhone2 = ""
-                                newPlayerGender = ""
-                                playerFeedback = null
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Adicionar Jogador")
-                    }
-
-                    HorizontalDivider()
-                    if (viewModel.players.isEmpty()) {
-                        Text(
-                            "Nenhum jogador registado.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Text(
-                            "Prima longamente num jogador para Editar ou Apagar.",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        viewModel.players.forEach { player ->
-                            val assignedCount = viewModel.clients.count { it.playerId == player.id }
-                            val isLongClicked = longClickedPlayerId == player.id
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .combinedClickable(
-                                        onClick = {},
-                                        onLongClick = {
-                                            longClickedPlayerId = if (isLongClicked) null else player.id
-                                        }
-                                    ),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(player.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Text(
-                                            "Género: ${com.mattaatta.model.GenderValues.label(player.gender)}",
-                                            fontSize = 11.sp,
-                                            color = if (com.mattaatta.model.GenderValues.isValid(player.gender)) {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            } else {
-                                                MaterialTheme.colorScheme.error
-                                            }
-                                        )
-                                        val pPhones = player.formattedPhones()
-                                        if (pPhones.isNotBlank()) {
-                                            Text("📞 $pPhones", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                        }
-                                        Text(
-                                            "$assignedCount cliente(s) tutelado(s)",
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    if (isLongClicked) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(
-                                                onClick = {
-                                                    playerToEdit = player
-                                                    longClickedPlayerId = null
-                                                },
-                                                modifier = Modifier.size(34.dp)
-                                            ) {
-                                                Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    playerToDelete = player
-                                                    longClickedPlayerId = null
-                                                },
-                                                modifier = Modifier.size(34.dp)
-                                            ) {
-                                                Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    showPlayersDialog = false
-                    longClickedPlayerId = null
-                }) {
-                    Text("Fechar")
+                Button(
+                    enabled = newPlayerName.isNotBlank() && com.mattaatta.model.GenderValues.isValid(newPlayerGender),
+                    onClick = {
+                        if (viewModel.addPlayer(newPlayerName, newPlayerPhone, newPlayerGender, newPlayerPhone2)) {
+                            showAddPlayerDialog = false
+                        }
+                    }
+                ) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddPlayerDialog = false }) {
+                    Text("Cancelar")
                 }
             }
         )
@@ -2147,33 +2393,72 @@ fun SettingsScreen(
             title = { Text("Editar Jogador", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = editName,
-                        onValueChange = { editName = it },
-                        label = { Text("Nome *") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (editName.isEmpty()) {
+                            Text("Nome *", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        }
+                        BasicTextField(
+                            value = editName,
+                            onValueChange = { editName = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
-                            value = editPhone,
-                            onValueChange = { editPhone = it },
-                            label = { Text("Telemóvel 1") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = editPhone2,
-                            onValueChange = { editPhone2 = it },
-                            label = { Text("Telemóvel 2") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            modifier = Modifier.weight(1f)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (editPhone.isEmpty()) {
+                                Text("Telemóvel 1", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                            }
+                            BasicTextField(
+                                value = editPhone,
+                                onValueChange = { editPhone = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (editPhone2.isEmpty()) {
+                                Text("Telemóvel 2", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                            }
+                            BasicTextField(
+                                value = editPhone2,
+                                onValueChange = { editPhone2 = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2226,36 +2511,70 @@ fun SettingsScreen(
     }
 
     playerToDelete?.let { player ->
-        val assignedCount = viewModel.clients.count { it.playerId == player.id }
-        AlertDialog(
-            onDismissRequest = { playerToDelete = null },
-            title = { Text("Apagar Jogador", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    if (assignedCount > 0) {
-                        "Deseja apagar ${player.name}? Ele será desassociado de $assignedCount cliente(s)."
-                    } else {
-                        "Deseja apagar ${player.name}?"
+        val assignedClients = viewModel.clients.filter { it.playerId == player.id }
+        if (assignedClients.isNotEmpty()) {
+            val clientNames = assignedClients.joinToString("\n") { "• ${it.name}" }
+            AlertDialog(
+                onDismissRequest = { playerToDelete = null },
+                title = { Text("Não é possível apagar", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "O jogador ${player.name} está associado a ${assignedClients.size} cliente(s) e não pode ser apagado:",
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = clientNames,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            "Desassocie primeiro este(s) cliente(s) para poder apagar o jogador.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                )
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    onClick = {
-                        viewModel.deletePlayer(player.id)
-                        playerToDelete = null
+                },
+                confirmButton = {
+                    Button(onClick = { playerToDelete = null }) {
+                        Text("OK")
                     }
-                ) {
-                    Text("Apagar")
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { playerToDelete = null }) {
-                    Text("Cancelar")
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { playerToDelete = null },
+                title = { Text("Confirmar Eliminação", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Deseja mesmo apagar o jogador ${player.name}? Esta ação não pode ser desfeita."
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        onClick = {
+                            viewModel.deletePlayer(player.id)
+                            playerToDelete = null
+                        }
+                    ) {
+                        Text("Apagar")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { playerToDelete = null }) {
+                        Text("Cancelar")
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 
     // ================= DYNAMIC INSTITUTIONS MANAGEMENT DIALOG =================

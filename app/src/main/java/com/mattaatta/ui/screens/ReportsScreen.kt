@@ -158,6 +158,33 @@ private fun buildActiveDisciplineReport(
     }.sortedWith(compareBy({ it.sortTimestamp }, { it.discipline.lowercase(Locale.getDefault()) }))
 }
 
+private fun filterDisciplinesReport(
+    report: List<DisciplineReportItem>,
+    selectedPairs: Set<Pair<String, String>>
+): List<DisciplineReportItem> {
+    if (selectedPairs.isEmpty()) return emptyList()
+    return report.mapNotNull { item ->
+        val filteredEntries = item.entries.filter { entry ->
+            (entry.institution to item.discipline) in selectedPairs
+        }
+        if (filteredEntries.isEmpty()) {
+            null
+        } else {
+            val distinctClients = filteredEntries
+                .flatMap { it.clients }
+                .distinctBy { it.id }
+                .sortedBy { it.name.lowercase(Locale.getDefault()) }
+            val earliestTs = filteredEntries.minOfOrNull { parseScheduleSortMillis(it.dateTime) } ?: Long.MAX_VALUE
+            item.copy(
+                totalClients = distinctClients.size,
+                allClients = distinctClients,
+                entries = filteredEntries,
+                sortTimestamp = earliestTs
+            )
+        }
+    }.sortedWith(compareBy({ it.sortTimestamp }, { it.discipline.lowercase(Locale.getDefault()) }))
+}
+
 private fun writeDisciplinesReportPdf(
     context: Context,
     uri: Uri,
@@ -289,8 +316,25 @@ fun ReportsScreen(
     ) {
         buildActiveDisciplineReport(activeClients, viewModel)
     }
+    val instDisciplineGroups = remember(disciplinesReport) {
+        val map = sortedMapOf<String, MutableSet<String>>(String.CASE_INSENSITIVE_ORDER)
+        for (item in disciplinesReport) {
+            for (entry in item.entries) {
+                map.getOrPut(entry.institution) { sortedSetOf(String.CASE_INSENSITIVE_ORDER) }.add(item.discipline)
+            }
+        }
+        map.entries.map { it.key to it.value.toList() }
+    }
+    val allExportPairs = remember(instDisciplineGroups) {
+        buildSet {
+            for ((inst, discs) in instDisciplineGroups) {
+                for (disc in discs) add(inst to disc)
+            }
+        }
+    }
+    var selectedExportPairs by remember { mutableStateOf<Set<Pair<String, String>>>(emptySet()) }
+    var pendingPdfReport by remember { mutableStateOf<List<DisciplineReportItem>>(emptyList()) }
     var includeClientNamesInPdf by remember { mutableStateOf(false) }
-    var showConfirmExportPdfDialog by remember { mutableStateOf(false) }
     var showPdfOptionsDialog by remember { mutableStateOf(false) }
     var pdfExportFeedback by remember { mutableStateOf<String?>(null) }
     var disciplineClientsDialogTitle by remember { mutableStateOf<String?>(null) }
@@ -300,7 +344,8 @@ fun ReportsScreen(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri ->
         if (uri != null) {
-            val ok = writeDisciplinesReportPdf(context, uri, disciplinesReport, includeClientNamesInPdf)
+            val reportToWrite = if (pendingPdfReport.isNotEmpty()) pendingPdfReport else disciplinesReport
+            val ok = writeDisciplinesReportPdf(context, uri, reportToWrite, includeClientNamesInPdf)
             pdfExportFeedback = if (ok) "PDF exportado com sucesso." else "Erro ao exportar PDF."
         }
     }
@@ -500,57 +545,171 @@ fun ReportsScreen(
         )
     }
 
-    if (showConfirmExportPdfDialog) {
-        AlertDialog(
-            onDismissRequest = { showConfirmExportPdfDialog = false },
-            title = { Text("Confirmar Exportação", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "Deseja exportar o PDF com ${disciplinesReport.size} disciplina(s)?",
-                    fontSize = 13.sp
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    showConfirmExportPdfDialog = false
-                    showPdfOptionsDialog = true
-                }) {
-                    Text("Confirmar")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showConfirmExportPdfDialog = false }) {
-                    Text("Cancelar")
-                }
-            }
-        )
-    }
-
     if (showPdfOptionsDialog) {
+        val selectedCount = selectedExportPairs.size
+        val totalCount = allExportPairs.size
         AlertDialog(
             onDismissRequest = { showPdfOptionsDialog = false },
-            title = { Text("Opções do PDF", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("Exportar PDF de Disciplinas", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { includeClientNamesInPdf = !includeClientNamesInPdf },
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Checkbox(
-                        checked = includeClientNamesInPdf,
-                        onCheckedChange = { includeClientNamesInPdf = it }
-                    )
-                    Text("Incluir nomes dos clientes no PDF", fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "$selectedCount de $totalCount selecionada(s)",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { selectedExportPairs = allExportPairs },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Text("Todas", fontSize = 11.sp)
+                            }
+                            TextButton(
+                                onClick = { selectedExportPairs = emptySet() },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Text("Nenhuma", fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        instDisciplineGroups.forEach { (inst, discs) ->
+                            val instPairs = remember(inst, discs) { discs.map { inst to it }.toSet() }
+                            val selectedInInst = instPairs.count { it in selectedExportPairs }
+                            val allInInstSelected = selectedInInst == instPairs.size && instPairs.isNotEmpty()
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedExportPairs = if (allInInstSelected) {
+                                                    selectedExportPairs - instPairs
+                                                } else {
+                                                    selectedExportPairs + instPairs
+                                                }
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = allInInstSelected,
+                                            onCheckedChange = { checked ->
+                                                selectedExportPairs = if (checked) {
+                                                    selectedExportPairs + instPairs
+                                                } else {
+                                                    selectedExportPairs - instPairs
+                                                }
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        )
+                                        Text(
+                                            text = inst,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "$selectedInInst/${discs.size}",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(end = 6.dp)
+                                        )
+                                    }
+                                    discs.forEach { disc ->
+                                        val pair = inst to disc
+                                        val checked = pair in selectedExportPairs
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 20.dp)
+                                                .clickable {
+                                                    selectedExportPairs = if (checked) {
+                                                        selectedExportPairs - pair
+                                                    } else {
+                                                        selectedExportPairs + pair
+                                                    }
+                                                },
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Checkbox(
+                                                checked = checked,
+                                                onCheckedChange = { isChecked ->
+                                                    selectedExportPairs = if (isChecked) {
+                                                        selectedExportPairs + pair
+                                                    } else {
+                                                        selectedExportPairs - pair
+                                                    }
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                            Text(
+                                                text = disc,
+                                                fontSize = 12.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { includeClientNamesInPdf = !includeClientNamesInPdf },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = includeClientNamesInPdf,
+                            onCheckedChange = { includeClientNamesInPdf = it },
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text("Incluir nomes dos clientes no PDF", fontSize = 13.sp)
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    showPdfOptionsDialog = false
-                    val fileName = "disciplinas_ativas_${LocalDate.now()}.pdf"
-                    pdfExportLauncher.launch(fileName)
-                }) {
-                    Text("Exportar")
+                Button(
+                    enabled = selectedExportPairs.isNotEmpty(),
+                    onClick = {
+                        pendingPdfReport = filterDisciplinesReport(disciplinesReport, selectedExportPairs)
+                        showPdfOptionsDialog = false
+                        val fileName = "disciplinas_ativas_${LocalDate.now()}.pdf"
+                        pdfExportLauncher.launch(fileName)
+                    }
+                ) {
+                    Text("Exportar ($selectedCount)")
                 }
             },
             dismissButton = {
@@ -1031,7 +1190,10 @@ fun ReportsScreen(
                             ) {
                                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                                     Button(
-                                        onClick = { showConfirmExportPdfDialog = true },
+                                        onClick = {
+                                            selectedExportPairs = allExportPairs
+                                            showPdfOptionsDialog = true
+                                        },
                                         enabled = disciplinesReport.isNotEmpty(),
                                         modifier = Modifier.height(32.dp),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)

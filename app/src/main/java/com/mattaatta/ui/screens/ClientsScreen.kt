@@ -2704,110 +2704,140 @@ fun ClientsScreen(
                                         .verticalScroll(rememberScrollState()),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    phoneList.forEachIndexed { idx, p ->
-                                        val isLongClicked = longClickedPhoneIdx == idx
-                                        val isEditing = editingPhoneIdx == idx
-
-                                        Surface(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .combinedClickable(
-                                                    onClick = {},
-                                                    onLongClick = {
-                                                        longClickedPhoneIdx = if (isLongClicked) null else idx
-                                                    }
-                                                ),
-                                            color = MaterialTheme.colorScheme.surface,
-                                            shape = RoundedCornerShape(4.dp)
+                                    phoneList.indices.chunked(2).forEach { rowIndices ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    // Padlock icon with long-click toggle (same icon as route badges)
-                                                    EncryptionPadlockIcon(
-                                                        locked = p.encrypted,
-                                                        modifier = Modifier
-                                                            .size(18.dp)
-                                                            .combinedClickable(
-                                                                onClick = {},
-                                                                onLongClick = {
-                                                                    if (!p.encrypted && phoneList.indices.count { i -> i != idx && phoneList[i].encrypted } >= Client.MAX_ENCRYPTED_PHONES) {
-                                                                        editPhoneError = "No máximo ${Client.MAX_ENCRYPTED_PHONES} números podem ter o cadeado fechado (encriptado) por cliente."
-                                                                    } else {
-                                                                        phoneList[idx] = p.copy(encrypted = !p.encrypted)
-                                                                        editPhoneError = null
-                                                                    }
-                                                                }
-                                                            )
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    if (isEditing) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .height(28.dp)
-                                                                .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
-                                                                .padding(horizontal = 4.dp),
-                                                            contentAlignment = Alignment.CenterStart
-                                                        ) {
-                                                            BasicTextField(
-                                                                value = editPhoneStringInput,
-                                                                onValueChange = { editPhoneStringInput = it },
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                singleLine = true,
-                                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                                                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                                                            )
-                                                        }
-                                                    } else {
-                                                        Text("#${idx + 1}: ${p.number}", fontSize = 11.sp)
-                                                    }
-                                                }
+                                            rowIndices.forEach { idx ->
+                                                val p = phoneList[idx]
+                                                val isLongClicked = longClickedPhoneIdx == idx
+                                                val isEditing = editingPhoneIdx == idx
 
-                                                if (isLongClicked) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        // 1. Pencil (Editar número)
-                                                        IconButton(
-                                                            onClick = {
-                                                                editingPhoneIdx = idx
-                                                                editPhoneStringInput = p.number
-                                                                originalPhoneBeforeEdit = p.copy()
-                                                            },
-                                                            modifier = Modifier.size(22.dp)
-                                                        ) {
-                                                            Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                                                        }
-                                                        // 2. Padlock (Cadeado - Long Click Toggle)
-                                                        Box(
+                                                Surface(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .combinedClickable(
+                                                            onClick = {},
+                                                            onLongClick = {
+                                                                longClickedPhoneIdx = if (isLongClicked) null else idx
+                                                            }
+                                                        ),
+                                                    color = if (isLongClicked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface,
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        EncryptionPadlockIcon(
+                                                            locked = p.encrypted,
                                                             modifier = Modifier
-                                                                .size(22.dp)
+                                                                .size(16.dp)
                                                                 .combinedClickable(
                                                                     onClick = {},
                                                                     onLongClick = {
                                                                         if (!p.encrypted && phoneList.indices.count { i -> i != idx && phoneList[i].encrypted } >= Client.MAX_ENCRYPTED_PHONES) {
                                                                             editPhoneError = "No máximo ${Client.MAX_ENCRYPTED_PHONES} números podem ter o cadeado fechado (encriptado) por cliente."
                                                                         } else {
-                                                                            if (originalPhoneBeforeEdit == null) originalPhoneBeforeEdit = p.copy()
                                                                             phoneList[idx] = p.copy(encrypted = !p.encrypted)
+                                                                            editPhoneError = null
+                                                                        }
+                                                                    }
+                                                                )
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        if (isEditing) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .height(26.dp)
+                                                                    .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
+                                                                    .padding(horizontal = 4.dp),
+                                                                contentAlignment = Alignment.CenterStart
+                                                            ) {
+                                                                BasicTextField(
+                                                                    value = editPhoneStringInput,
+                                                                    onValueChange = { editPhoneStringInput = it },
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    singleLine = true,
+                                                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
+                                                                )
+                                                            }
+                                                        } else {
+                                                            Text(
+                                                                text = p.number,
+                                                                fontSize = 11.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (rowIndices.size == 1) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+
+                                        val activeIdx = rowIndices.firstOrNull { it == longClickedPhoneIdx }
+                                        if (activeIdx != null) {
+                                            val p = phoneList[activeIdx]
+                                            val isEditing = editingPhoneIdx == activeIdx
+                                            Surface(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                                shape = RoundedCornerShape(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = p.number,
+                                                        fontSize = 10.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        // 1. Pencil (Editar número)
+                                                        IconButton(
+                                                            onClick = {
+                                                                editingPhoneIdx = activeIdx
+                                                                editPhoneStringInput = p.number
+                                                                originalPhoneBeforeEdit = p.copy()
+                                                            },
+                                                            modifier = Modifier.size(24.dp)
+                                                        ) {
+                                                            Icon(Icons.Default.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                                        }
+                                                        // 2. Padlock (Cadeado - Long Click Toggle)
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(24.dp)
+                                                                .combinedClickable(
+                                                                    onClick = {},
+                                                                    onLongClick = {
+                                                                        if (!p.encrypted && phoneList.indices.count { i -> i != activeIdx && phoneList[i].encrypted } >= Client.MAX_ENCRYPTED_PHONES) {
+                                                                            editPhoneError = "No máximo ${Client.MAX_ENCRYPTED_PHONES} números podem ter o cadeado fechado (encriptado) por cliente."
+                                                                        } else {
+                                                                            if (originalPhoneBeforeEdit == null) originalPhoneBeforeEdit = p.copy()
+                                                                            phoneList[activeIdx] = p.copy(encrypted = !p.encrypted)
                                                                             editPhoneError = null
                                                                         }
                                                                     }
                                                                 ),
                                                             contentAlignment = Alignment.Center
                                                         ) {
-                                                            Icon(
-                                                                imageVector = if (p.encrypted) Icons.Default.Lock else Icons.Default.LockOpen,
-                                                                contentDescription = "Cadeado",
-                                                                tint = if (p.encrypted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                modifier = Modifier
-                                                                    .size(14.dp)
-                                                                    .then(if (!p.encrypted) Modifier.graphicsLayer(scaleX = -1f) else Modifier)
+                                                            EncryptionPadlockIcon(
+                                                                locked = p.encrypted,
+                                                                modifier = Modifier.size(16.dp)
                                                             )
                                                         }
                                                         // 3. Tick (Validar e salvar)
@@ -2819,7 +2849,7 @@ fun ClientsScreen(
                                                                     if (exists) {
                                                                         editPhoneError = "Este número já pertence a outro cliente."
                                                                     } else {
-                                                                        phoneList[idx] = p.copy(number = targetNum)
+                                                                        phoneList[activeIdx] = p.copy(number = targetNum)
                                                                         editingPhoneIdx = null
                                                                         longClickedPhoneIdx = null
                                                                         originalPhoneBeforeEdit = null
@@ -2827,7 +2857,7 @@ fun ClientsScreen(
                                                                     }
                                                                 }
                                                             },
-                                                            modifier = Modifier.size(22.dp)
+                                                            modifier = Modifier.size(24.dp)
                                                         ) {
                                                             Icon(Icons.Default.Check, contentDescription = "Aceitar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
                                                         }
@@ -2835,23 +2865,23 @@ fun ClientsScreen(
                                                         IconButton(
                                                             onClick = {
                                                                 originalPhoneBeforeEdit?.let { orig ->
-                                                                    phoneList[idx] = orig
+                                                                    phoneList[activeIdx] = orig
                                                                 }
                                                                 editingPhoneIdx = null
                                                                 longClickedPhoneIdx = null
                                                                 originalPhoneBeforeEdit = null
                                                                 editPhoneError = null
                                                             },
-                                                            modifier = Modifier.size(22.dp)
+                                                            modifier = Modifier.size(24.dp)
                                                         ) {
                                                             Icon(Icons.Default.Close, contentDescription = "Cancelar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
                                                         }
                                                         // 5. Trash Can (Eliminar com confirmação obrigatória)
                                                         IconButton(
                                                             onClick = {
-                                                                phoneDeleteConfirmIdx = idx
+                                                                phoneDeleteConfirmIdx = activeIdx
                                                             },
-                                                            modifier = Modifier.size(22.dp)
+                                                            modifier = Modifier.size(24.dp)
                                                         ) {
                                                             Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
                                                         }

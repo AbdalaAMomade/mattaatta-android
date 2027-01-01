@@ -1,7 +1,11 @@
 package com.mattaatta.ui
 
 import android.content.res.Configuration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Email
@@ -14,8 +18,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -217,50 +225,81 @@ fun MattaattaApp(
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     bottomBar = {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 4.dp
                         ) {
-                            for ((screen, icon, label) in items) {
-                                val selected = viewModel.currentScreen == screen ||
-                                    (screen == Screen.CLIENTS && viewModel.currentScreen == Screen.CLIENT_DETAIL)
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.navigateTo(screen) },
-                                    icon = {
-                                        BadgedBox(
-                                            badge = {
-                                                if (screen == Screen.MESSAGES && undeliveredCount > 0) {
-                                                    Badge(containerColor = MaterialTheme.colorScheme.error) {
-                                                        Text("$undeliveredCount", fontSize = 9.sp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(WindowInsets.navigationBars)
+                                    .height(52.dp)
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                for ((screen, icon, label) in items) {
+                                    val selected = viewModel.currentScreen == screen ||
+                                        (screen == Screen.CLIENTS && viewModel.currentScreen == Screen.CLIENT_DETAIL)
+                                    val contentColor = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = { viewModel.navigateTo(screen) }
+                                            ),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    if (selected) {
+                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                                    } else {
+                                                        Color.Transparent
+                                                    }
+                                                )
+                                                .padding(horizontal = 14.dp, vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (screen == Screen.MESSAGES && undeliveredCount > 0) {
+                                                        Badge(containerColor = MaterialTheme.colorScheme.error) {
+                                                            Text("$undeliveredCount", fontSize = 9.sp)
+                                                        }
                                                     }
                                                 }
+                                            ) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = label,
+                                                    tint = contentColor,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
                                             }
-                                        ) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = label,
-                                                modifier = Modifier.size(22.dp)
-                                            )
                                         }
-                                    },
-                                    label = {
+                                        Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = label,
-                                            fontSize = 11.sp,
+                                            fontSize = 10.sp,
+                                            lineHeight = 11.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = contentColor,
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                )
+                                    }
+                                }
                             }
                         }
                     }
