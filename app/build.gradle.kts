@@ -68,6 +68,18 @@ android {
     buildFeatures {
         compose = true
     }
+
+    applicationVariants.all {
+        val variant = this
+        outputs.all {
+            val output = this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            output?.outputFileName = if (variant.buildType.name == "debug") {
+                "mattaatta.apk"
+            } else {
+                "mattaatta-${variant.buildType.name}.apk"
+            }
+        }
+    }
 }
 
 dependencies {

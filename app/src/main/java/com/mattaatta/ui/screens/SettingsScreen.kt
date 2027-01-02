@@ -750,6 +750,74 @@ fun SettingsScreen(
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Reenvio automático de pendentes",
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 12.sp
+                                            )
+                                            Text(
+                                                if (viewModel.autoRetryPendingEnabled) {
+                                                    "A cada ${viewModel.autoRetryPendingIntervalMinutes} min, até ${viewModel.autoRetryPendingMaxAttempts} tentativa(s) (App e SMS/SIM)."
+                                                } else {
+                                                    "Desativado"
+                                                },
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = viewModel.autoRetryPendingEnabled,
+                                            onCheckedChange = { viewModel.updateAutoRetryPendingEnabled(it) }
+                                        )
+                                    }
+                                    if (viewModel.autoRetryPendingEnabled) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                "Intervalo: ${viewModel.autoRetryPendingIntervalMinutes} min",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Slider(
+                                                value = viewModel.autoRetryPendingIntervalMinutes.toFloat(),
+                                                onValueChange = { raw ->
+                                                    val snapped = ((raw / 5f).toInt() * 5).coerceIn(
+                                                        com.mattaatta.worker.PendingRetryPolicy.MIN_INTERVAL_MINUTES,
+                                                        com.mattaatta.worker.PendingRetryPolicy.MAX_INTERVAL_MINUTES
+                                                    )
+                                                    viewModel.updateAutoRetryPendingIntervalMinutes(snapped)
+                                                },
+                                                valueRange = com.mattaatta.worker.PendingRetryPolicy.MIN_INTERVAL_MINUTES.toFloat()..com.mattaatta.worker.PendingRetryPolicy.MAX_INTERVAL_MINUTES.toFloat(),
+                                                steps = 10,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Text(
+                                                "Máximo de tentativas: ${viewModel.autoRetryPendingMaxAttempts}",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Slider(
+                                                value = viewModel.autoRetryPendingMaxAttempts.toFloat(),
+                                                onValueChange = { raw ->
+                                                    viewModel.updateAutoRetryPendingMaxAttempts(
+                                                        kotlin.math.round(raw).toInt()
+                                                    )
+                                                },
+                                                valueRange = com.mattaatta.worker.PendingRetryPolicy.MIN_MAX_ATTEMPTS.toFloat()..com.mattaatta.worker.PendingRetryPolicy.MAX_MAX_ATTEMPTS.toFloat(),
+                                                steps = 8,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
                                 }
                                 val missingPhoneCount = viewModel.getClientsWithoutPhone().size
                                 val notifContext = LocalContext.current
@@ -1313,6 +1381,70 @@ fun SettingsScreen(
                                 Text("Vincular com Código SMS", maxLines = 1)
                             }
                             }
+                        }
+                    }
+                }
+
+                // 🗑️ Card (Cliente): Auto-eliminação de SMS recebidos por SIM dentro da Mattaatta
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "🗑️ Auto-eliminação de SMS (SIM)",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        if (viewModel.clientSmsAutoDeleteEnabled) {
+                                            "Ativo: apaga após ${viewModel.clientSmsAutoDeleteMinutes} min da leitura."
+                                        } else {
+                                            "Desativado — SMS lidos permanecem na caixa interna."
+                                        },
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = viewModel.clientSmsAutoDeleteEnabled,
+                                    onCheckedChange = { viewModel.updateClientSmsAutoDeleteEnabled(it) }
+                                )
+                            }
+                            if (viewModel.clientSmsAutoDeleteEnabled) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Tempo após leitura:",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        "${viewModel.clientSmsAutoDeleteMinutes} min",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Slider(
+                                    value = viewModel.clientSmsAutoDeleteMinutes.toFloat(),
+                                    onValueChange = { viewModel.updateClientSmsAutoDeleteMinutes(it.toInt()) },
+                                    valueRange = com.mattaatta.tts.AutoDeleteHelper.MIN_MINUTES.toFloat()..com.mattaatta.tts.AutoDeleteHelper.MAX_MINUTES.toFloat(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Text(
+                                "Nota: por restrição do Android, este interruptor apaga apenas os SMS guardados dentro da Mattaatta (não apaga do app nativo de mensagens).",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -2256,256 +2388,32 @@ fun SettingsScreen(
     }
 
     if (showAddPlayerDialog) {
-        var newPlayerName by remember { mutableStateOf("") }
-        var newPlayerPhone by remember { mutableStateOf("") }
-        var newPlayerPhone2 by remember { mutableStateOf("") }
-        var newPlayerGender by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAddPlayerDialog = false },
-            title = { Text("Adicionar Jogador", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(36.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (newPlayerName.isEmpty()) {
-                            Text("Nome *", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                        }
-                        BasicTextField(
-                            value = newPlayerName,
-                            onValueChange = { newPlayerName = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (newPlayerPhone.isEmpty()) {
-                                Text("Telemóvel 1", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                            }
-                            BasicTextField(
-                                value = newPlayerPhone,
-                                onValueChange = { newPlayerPhone = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (newPlayerPhone2.isEmpty()) {
-                                Text("Telemóvel 2", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                            }
-                            BasicTextField(
-                                value = newPlayerPhone2,
-                                onValueChange = { newPlayerPhone2 = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("Género *:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Row(
-                            modifier = Modifier.clickable { newPlayerGender = com.mattaatta.model.GenderValues.FEMALE },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = newPlayerGender == com.mattaatta.model.GenderValues.FEMALE,
-                                onClick = { newPlayerGender = com.mattaatta.model.GenderValues.FEMALE },
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Text("Feminino", fontSize = 12.sp)
-                        }
-                        Row(
-                            modifier = Modifier.clickable { newPlayerGender = com.mattaatta.model.GenderValues.MALE },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = newPlayerGender == com.mattaatta.model.GenderValues.MALE,
-                                onClick = { newPlayerGender = com.mattaatta.model.GenderValues.MALE },
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Text("Masculino", fontSize = 12.sp)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = newPlayerName.isNotBlank() && com.mattaatta.model.GenderValues.isValid(newPlayerGender),
-                    onClick = {
-                        if (viewModel.addPlayer(newPlayerName, newPlayerPhone, newPlayerGender, newPlayerPhone2)) {
-                            showAddPlayerDialog = false
-                        }
-                    }
-                ) {
-                    Text("Guardar")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddPlayerDialog = false }) {
-                    Text("Cancelar")
+        PlayerFormDialog(
+            title = "Adicionar Jogador",
+            initialName = "",
+            initialPhone = "",
+            initialPhone2 = "",
+            initialGender = "",
+            onDismiss = { showAddPlayerDialog = false },
+            onSave = { name, phone, phone2, gender ->
+                if (viewModel.addPlayer(name, phone, gender, phone2)) {
+                    showAddPlayerDialog = false
                 }
             }
         )
     }
 
     playerToEdit?.let { player ->
-        var editName by remember(player.id) { mutableStateOf(player.name) }
-        var editPhone by remember(player.id) { mutableStateOf(player.phone) }
-        var editPhone2 by remember(player.id) { mutableStateOf(player.phone2) }
-        var editGender by remember(player.id) { mutableStateOf(player.gender) }
-        AlertDialog(
-            onDismissRequest = { playerToEdit = null },
-            title = { Text("Editar Jogador", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(36.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (editName.isEmpty()) {
-                            Text("Nome *", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                        }
-                        BasicTextField(
-                            value = editName,
-                            onValueChange = { editName = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (editPhone.isEmpty()) {
-                                Text("Telemóvel 1", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                            }
-                            BasicTextField(
-                                value = editPhone,
-                                onValueChange = { editPhone = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (editPhone2.isEmpty()) {
-                                Text("Telemóvel 2", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                            }
-                            BasicTextField(
-                                value = editPhone2,
-                                onValueChange = { editPhone2 = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("Género *:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Row(
-                            modifier = Modifier.clickable { editGender = com.mattaatta.model.GenderValues.FEMALE },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = editGender == com.mattaatta.model.GenderValues.FEMALE,
-                                onClick = { editGender = com.mattaatta.model.GenderValues.FEMALE },
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Text("Feminino", fontSize = 12.sp)
-                        }
-                        Row(
-                            modifier = Modifier.clickable { editGender = com.mattaatta.model.GenderValues.MALE },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = editGender == com.mattaatta.model.GenderValues.MALE,
-                                onClick = { editGender = com.mattaatta.model.GenderValues.MALE },
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Text("Masculino", fontSize = 12.sp)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = editName.isNotBlank() && com.mattaatta.model.GenderValues.isValid(editGender),
-                    onClick = {
-                        viewModel.updatePlayer(player.id, editName, editPhone, editGender, editPhone2)
-                        playerToEdit = null
-                    }
-                ) {
-                    Text("Guardar")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { playerToEdit = null }) {
-                    Text("Cancelar")
-                }
+        PlayerFormDialog(
+            title = "Editar Jogador",
+            initialName = player.name,
+            initialPhone = player.phone,
+            initialPhone2 = player.phone2,
+            initialGender = player.gender,
+            onDismiss = { playerToEdit = null },
+            onSave = { name, phone, phone2, gender ->
+                viewModel.updatePlayer(player.id, name, phone, gender, phone2)
+                playerToEdit = null
             }
         )
     }
@@ -3670,4 +3578,138 @@ fun AddItemRow(
             trailingActionIcon()
         }
     }
+}
+
+@Composable
+private fun PlayerFormDialog(
+    title: String,
+    initialName: String,
+    initialPhone: String,
+    initialPhone2: String,
+    initialGender: String,
+    onDismiss: () -> Unit,
+    onSave: (name: String, phone: String, phone2: String, gender: String) -> Unit
+) {
+    var name by remember(title, initialName) { mutableStateOf(initialName) }
+    var phone by remember(title, initialPhone) { mutableStateOf(initialPhone) }
+    var phone2 by remember(title, initialPhone2) { mutableStateOf(initialPhone2) }
+    var gender by remember(title, initialGender) { mutableStateOf(initialGender) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (name.isEmpty()) {
+                        Text("Nome *", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                    }
+                    BasicTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (phone.isEmpty()) {
+                            Text("Telemóvel 1", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        }
+                        BasicTextField(
+                            value = phone,
+                            onValueChange = { phone = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (phone2.isEmpty()) {
+                            Text("Telemóvel 2", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        }
+                        BasicTextField(
+                            value = phone2,
+                            onValueChange = { phone2 = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Género *:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Row(
+                        modifier = Modifier.clickable { gender = com.mattaatta.model.GenderValues.FEMALE },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = gender == com.mattaatta.model.GenderValues.FEMALE,
+                            onClick = { gender = com.mattaatta.model.GenderValues.FEMALE },
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text("Feminino", fontSize = 12.sp)
+                    }
+                    Row(
+                        modifier = Modifier.clickable { gender = com.mattaatta.model.GenderValues.MALE },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = gender == com.mattaatta.model.GenderValues.MALE,
+                            onClick = { gender = com.mattaatta.model.GenderValues.MALE },
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text("Masculino", fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() && com.mattaatta.model.GenderValues.isValid(gender),
+                onClick = { onSave(name, phone, phone2, gender) }
+            ) {
+                Text("Guardar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
 }

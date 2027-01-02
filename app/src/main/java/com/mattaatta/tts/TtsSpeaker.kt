@@ -360,7 +360,7 @@ object TtsSpeaker {
         init(ctx)
         mainHandler.post {
             ensureQueueLoaded(ctx)
-            if (shouldTrack && messageId != null) {
+            if (shouldTrack) {
                 val item = PendingReadState(
                     messageId = messageId,
                     text = text,

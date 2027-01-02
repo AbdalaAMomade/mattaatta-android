@@ -624,6 +624,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (parsedProfile != null) {
                     savePairedClientProfileToPrefs(parsedProfile, opLabel)
                 }
+                @Suppress("UNCHECKED_CAST")
                 val catMap = profileMap["catalogSnapshot"] as? Map<String, Any?>
                 if (catMap != null) {
                     applyClientCatalogSnapshot(catMap)
@@ -5014,14 +5015,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val phoneNum = client?.phones?.firstOrNull()?.number
                     var textToPersist = msg.text
 
-                    val delivered = when (msg.route) {
+                    val resendStatus: com.mattaatta.model.DeliveryStatus = when (msg.route) {
                         Route.DIRECT_ENCRYPTED -> {
                             val link = client?.link
                             if (link == null) {
                                 withContext(Dispatchers.Main) {
                                     addLog("Reenvio falhou ($clientLabel): cliente não está emparelhado (E2EE).")
                                 }
-                                false
+                                com.mattaatta.model.DeliveryStatus.FAILED
                             } else {
                                 val cipherToSend = if (msg.text.startsWith("e2e.v1.")) {
                                     msg.text
@@ -5043,16 +5044,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     }
                                 }
                                 if (cipherToSend == null) {
-                                    false
+                                    com.mattaatta.model.DeliveryStatus.FAILED
                                 } else {
                                     textToPersist = cipherToSend
-                                    pushToChannel(
-                                        channelId = link.channel,
-                                        msgId = msg.id,
-                                        cipher = cipherToSend,
-                                        text = null,
-                                        route = Route.DIRECT_ENCRYPTED
-                                    )
+                                    if (pushToChannel(
+                                            channelId = link.channel,
+                                            msgId = msg.id,
+                                            cipher = cipherToSend,
+                                            text = null,
+                                            route = Route.DIRECT_ENCRYPTED
+                                        )
+                                    ) {
+                                        watchAppMessageDeliveryAck(link.channel, msg.id)
+                                        com.mattaatta.model.DeliveryStatus.SENT
+                                    } else {
+                                        com.mattaatta.model.DeliveryStatus.FAILED
+                                    }
                                 }
                             }
                         }
@@ -5062,15 +5069,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 withContext(Dispatchers.Main) {
                                     addLog("Reenvio App falhou ($clientLabel): cliente não emparelhado.")
                                 }
-                                false
-                            } else {
-                                pushToChannel(
+                                com.mattaatta.model.DeliveryStatus.FAILED
+                            } else if (pushToChannel(
                                     channelId = link.channel,
                                     msgId = msg.id,
                                     cipher = null,
                                     text = msg.text,
                                     route = Route.APP_DIRETO
                                 )
+                            ) {
+                                watchAppMessageDeliveryAck(link.channel, msg.id)
+                                com.mattaatta.model.DeliveryStatus.SENT
+                            } else {
+                                com.mattaatta.model.DeliveryStatus.FAILED
                             }
                         }
                         Route.SIM -> {
@@ -5078,9 +5089,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 withContext(Dispatchers.Main) {
                                     addLog("Reenvio via SIM falhou ($clientLabel): cliente sem número válido.")
                                 }
-                                false
+                                com.mattaatta.model.DeliveryStatus.FAILED
+                            } else if (sendSmsReal(phoneNum, msg.text, msgId = msg.id)) {
+                                com.mattaatta.model.DeliveryStatus.PENDING
                             } else {
-                                sendSmsReal(phoneNum, msg.text)
+                                com.mattaatta.model.DeliveryStatus.FAILED
                             }
                         }
                         Route.TWILIO, Route.VONAGE, Route.MESSAGE_BIRD -> {
@@ -5088,20 +5101,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 withContext(Dispatchers.Main) {
                                     addLog("Reenvio via Gateway falhou ($clientLabel): cliente sem número válido.")
                                 }
-                                false
+                                com.mattaatta.model.DeliveryStatus.FAILED
+                            } else if (sendViaActiveGateway(phoneNum, msg.text)) {
+                                com.mattaatta.model.DeliveryStatus.SENT
                             } else {
-                                sendViaActiveGateway(phoneNum, msg.text)
+                                com.mattaatta.model.DeliveryStatus.FAILED
                             }
                         }
                     }
 
-                    if (delivered) {
-                        val updatedMsg = msg.copy(text = textToPersist, delivered = true)
-                        messageRepository.insertMessage(updatedMsg)
+                    val updatedMsg = msg.copy(
+                        text = textToPersist,
+                        delivered = resendStatus == com.mattaatta.model.DeliveryStatus.DELIVERED,
+                        deliveryStatus = resendStatus
+                    )
+                    messageRepository.insertMessage(updatedMsg)
+                    withContext(Dispatchers.Main) {
+                        messages = messages.map { if (it.id == msg.id) updatedMsg else it }
+                    }
+                    if (resendStatus != com.mattaatta.model.DeliveryStatus.FAILED) {
                         succeeded++
                         withContext(Dispatchers.Main) {
-                            messages = messages.map { if (it.id == msg.id) updatedMsg else it }
-                            addLog("Reenvio bem-sucedido (${msg.route}) para $clientLabel.")
+                            val label = if (resendStatus == com.mattaatta.model.DeliveryStatus.PENDING) {
+                                "encaminhado; a aguardar confirmação da operadora"
+                            } else {
+                                "enviado; a aguardar confirmação de entrega"
+                            }
+                            addLog("Reenvio (${msg.route}) para $clientLabel: $label.")
                         }
                     } else {
                         failed++
@@ -5111,7 +5137,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } finally {
-                val summary = "Reenvio concluído: $succeeded entregue(s), $failed falha(s)."
+                val summary = "Reenvio concluído: $succeeded encaminhada(s), $failed falha(s)."
                 withContext(Dispatchers.Main) {
                     isResendingUndeliveredEncrypted = false
                     lastResendSummary = summary
@@ -5129,6 +5155,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         // Send message to newly associated numbers
         sendMessage(clientId, messageText, route)
+    }
+
+    var autoRetryPendingEnabled by mutableStateOf(
+        prefs.getBoolean(com.mattaatta.worker.PendingRetryPolicy.KEY_ENABLED, false)
+    )
+        private set
+
+    var autoRetryPendingIntervalMinutes by mutableStateOf(
+        com.mattaatta.worker.PendingRetryPolicy.coerceInterval(
+            prefs.getInt(
+                com.mattaatta.worker.PendingRetryPolicy.KEY_INTERVAL_MINUTES,
+                com.mattaatta.worker.PendingRetryPolicy.DEFAULT_INTERVAL_MINUTES
+            )
+        )
+    )
+        private set
+
+    var autoRetryPendingMaxAttempts by mutableStateOf(
+        com.mattaatta.worker.PendingRetryPolicy.coerceMaxAttempts(
+            prefs.getInt(
+                com.mattaatta.worker.PendingRetryPolicy.KEY_MAX_ATTEMPTS,
+                com.mattaatta.worker.PendingRetryPolicy.DEFAULT_MAX_ATTEMPTS
+            )
+        )
+    )
+        private set
+
+    fun updateAutoRetryPendingEnabled(enabled: Boolean) {
+        autoRetryPendingEnabled = enabled
+        prefs.edit().putBoolean(com.mattaatta.worker.PendingRetryPolicy.KEY_ENABLED, enabled).apply()
+        if (enabled && isOperatorMode) {
+            com.mattaatta.worker.PendingMessageRetryScheduler.schedule(
+                getApplication(),
+                autoRetryPendingIntervalMinutes
+            )
+            addLog("Reenvio automático ativado (a cada ${autoRetryPendingIntervalMinutes} min, até ${autoRetryPendingMaxAttempts} tentativa(s)).")
+        } else {
+            com.mattaatta.worker.PendingMessageRetryScheduler.cancel(getApplication())
+            if (!enabled) addLog("Reenvio automático desativado.")
+        }
+    }
+
+    fun updateAutoRetryPendingIntervalMinutes(minutes: Int) {
+        val safe = com.mattaatta.worker.PendingRetryPolicy.coerceInterval(minutes)
+        autoRetryPendingIntervalMinutes = safe
+        prefs.edit().putInt(com.mattaatta.worker.PendingRetryPolicy.KEY_INTERVAL_MINUTES, safe).apply()
+        if (autoRetryPendingEnabled && isOperatorMode) {
+            com.mattaatta.worker.PendingMessageRetryScheduler.schedule(getApplication(), safe)
+        }
+    }
+
+    fun updateAutoRetryPendingMaxAttempts(maxAttempts: Int) {
+        val safe = com.mattaatta.worker.PendingRetryPolicy.coerceMaxAttempts(maxAttempts)
+        autoRetryPendingMaxAttempts = safe
+        prefs.edit().putInt(com.mattaatta.worker.PendingRetryPolicy.KEY_MAX_ATTEMPTS, safe).apply()
     }
 
     var autoCloudBackupEnabled by mutableStateOf(prefs.getBoolean("auto_cloud_backup_enabled", false))
