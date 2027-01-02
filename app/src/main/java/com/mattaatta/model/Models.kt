@@ -229,23 +229,39 @@ enum class Route {
 }
 
 object PhoneTargetResolver {
+    data class SmsTarget(val number: String, val encrypt: Boolean)
+
     /**
-     * Resolve quais números do cliente devem receber uma mensagem SMS/SIM:
-     * - [encrypt] == true: APENAS os números com cadeado fechado (`encrypted == true`,
-     *   ou seja, que estão no telemóvel onde se encontra o app do cliente).
-     * - [encrypt] == false: os números sem cadeado (`encrypted == false`); se todos
-     *   tiverem cadeado, envia em texto simples para o primeiro número.
+     * Resolve quais números do cliente devem receber uma mensagem SMS/SIM e se cada
+     * envio deve ir encriptado ou em texto simples:
+     * - [requestEncrypt] == true: os números com cadeado fechado (`encrypted == true`)
+     *   recebem encriptada; os números com cadeado aberto (`encrypted == false`) recebem
+     *   em texto simples no mesmo envio.
+     * - [requestEncrypt] == false: os números sem cadeado (`encrypted == false`) recebem
+     *   em texto simples; se todos tiverem cadeado, envia em texto simples para o primeiro número.
      */
-    fun resolveSmsTargets(phones: List<Phone>, encrypt: Boolean): List<String> {
+    fun resolveSmsDispatchTargets(phones: List<Phone>, requestEncrypt: Boolean): List<SmsTarget> {
         val nonBlank = phones.filter { it.number.isNotBlank() }
         if (nonBlank.isEmpty()) return emptyList()
-        return if (encrypt) {
-            nonBlank.filter { it.encrypted }.map { it.number }.distinct()
+        return if (requestEncrypt) {
+            val result = linkedMapOf<String, Boolean>()
+            for (p in nonBlank) {
+                val prev = result[p.number]
+                result[p.number] = (prev == true) || p.encrypted
+            }
+            result.entries.map { SmsTarget(it.key, it.value) }
         } else {
             val plain = nonBlank.filter { !it.encrypted }.map { it.number }.distinct()
-            plain.ifEmpty { listOf(nonBlank.first().number) }
+            val chosen = plain.ifEmpty { listOf(nonBlank.first().number) }
+            chosen.map { SmsTarget(it, encrypt = false) }
         }
     }
+
+    /**
+     * Mantido por compatibilidade: devolve apenas os números alvo.
+     */
+    fun resolveSmsTargets(phones: List<Phone>, encrypt: Boolean): List<String> =
+        resolveSmsDispatchTargets(phones, encrypt).map { it.number }
 }
 
 enum class RouteSelectionState {
@@ -260,6 +276,18 @@ enum class RouteSelectionState {
     }
 }
 
+enum class DeliveryStatus(val label: String) {
+    PENDING("Pendente"),
+    SENT("Enviado"),
+    DELIVERED("Entregue"),
+    FAILED("Falhou");
+
+    companion object {
+        fun fromName(name: String?): DeliveryStatus? =
+            entries.firstOrNull { it.name == name }
+    }
+}
+
 data class Message(
     val id: String,
     val clientId: Int,
@@ -271,8 +299,12 @@ data class Message(
     val retryOfMessageId: String? = null,
     val batchId: String? = null,
     val disciplines: List<String> = emptyList(),
-    val institutions: List<String> = emptyList()
-)
+    val institutions: List<String> = emptyList(),
+    val deliveryStatus: DeliveryStatus? = null
+) {
+    fun resolvedDeliveryStatus(): DeliveryStatus =
+        deliveryStatus ?: if (delivered) DeliveryStatus.DELIVERED else DeliveryStatus.PENDING
+}
 
 data class SentMessageBatch(
     val id: String,
@@ -670,6 +702,7 @@ object MessageSearchHelper {
 
 data class ProfileAdditionPayload(
     val email: String? = null,
+    val gender: String? = null,
     val phones: List<Phone> = emptyList(),
     val institutions: List<String> = emptyList(),
     val courses: List<String> = emptyList(),
@@ -715,6 +748,7 @@ fun isValidOptionalEmail(email: String?): Boolean {
 fun validateProfileAdditionPayload(raw: ProfileAdditionPayload): ProfileAdditionPayload? {
     val cleanEmail = raw.email?.trim()?.takeIf { it.isNotEmpty() }
     if (cleanEmail != null && !isValidOptionalEmail(cleanEmail)) return null
+    val cleanGender = raw.gender?.trim()?.takeIf { GenderValues.isValid(it) }
 
     val cleanPhones = raw.phones
         .map { Phone(number = it.number.trim(), encrypted = false) }
@@ -747,6 +781,7 @@ fun validateProfileAdditionPayload(raw: ProfileAdditionPayload): ProfileAddition
         .take(30)
 
     val hasAny = cleanEmail != null ||
+        cleanGender != null ||
         cleanPhones.isNotEmpty() ||
         cleanInsts.isNotEmpty() ||
         cleanCourses.isNotEmpty() ||
@@ -757,6 +792,7 @@ fun validateProfileAdditionPayload(raw: ProfileAdditionPayload): ProfileAddition
 
     return ProfileAdditionPayload(
         email = cleanEmail,
+        gender = cleanGender,
         phones = cleanPhones,
         institutions = cleanInsts,
         courses = cleanCourses,
@@ -775,12 +811,14 @@ fun applyProfileAdditions(client: Client, addition: ProfileAdditionPayload): Cli
     val clean = validateProfileAdditionPayload(addition) ?: return client
 
     val mergedEmail = if (!clean.email.isNullOrBlank()) clean.email else client.email
+    val mergedGender = if (GenderValues.isValid(clean.gender)) clean.gender!! else client.gender
 
     val existingPhoneKeys = client.phones.map { it.number.replace(Regex("\\s+"), "") }.toSet()
     val newPhones = clean.phones.filter { it.number.replace(Regex("\\s+"), "") !in existingPhoneKeys }
 
     return client.copy(
         email = mergedEmail,
+        gender = mergedGender,
         phones = client.phones + newPhones,
         institutions = (client.institutions + clean.institutions).distinct(),
         courses = (client.courses + clean.courses).distinct(),
@@ -807,6 +845,7 @@ fun applyProfileChange(client: Client, raw: ProfileAdditionPayload): Client {
 
     val existingPhoneMap = client.phones.associateBy { it.number.replace(Regex("\\s+"), "") }
     val updatedEmail = clean.email.orEmpty()
+    val updatedGender = if (GenderValues.isValid(clean.gender)) clean.gender!! else client.gender
 
     if (clean.allowAddNew) {
         val mergedPhones = clean.phones.map { p ->
@@ -814,6 +853,7 @@ fun applyProfileChange(client: Client, raw: ProfileAdditionPayload): Client {
         }
         return client.copy(
             email = updatedEmail,
+            gender = updatedGender,
             phones = mergedPhones,
             institutions = clean.institutions,
             courses = clean.courses,
@@ -826,6 +866,7 @@ fun applyProfileChange(client: Client, raw: ProfileAdditionPayload): Client {
             .mapNotNull { p -> existingPhoneMap[p.number.replace(Regex("\\s+"), "")] }
         return client.copy(
             email = if (client.email.isNotBlank() || updatedEmail.isEmpty()) updatedEmail else client.email,
+            gender = updatedGender,
             phones = filteredPhones,
             institutions = clean.institutions.filter { it in client.institutions },
             courses = clean.courses.filter { it in client.courses },

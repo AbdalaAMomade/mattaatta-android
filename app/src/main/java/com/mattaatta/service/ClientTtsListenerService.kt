@@ -369,6 +369,19 @@ class ClientTtsListenerService : Service() {
                     if (rawText.isNotBlank()) {
                         // Marca como vista apenas depois de validar rota, expiração e decifragem.
                         TtsPrefs.markSeen(this, doc.id)
+                        doc.reference.update("deliveredByClientAtMs", System.currentTimeMillis())
+                            .addOnFailureListener { e ->
+                                Log.w(TAG, "Failed sending client delivery ACK for ${doc.id}", e)
+                            }
+                        val forwardPhones = (doc.get("forwardToUnlockedPhones") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            ?.map { it.trim() }
+                            ?.filter { it.isNotBlank() }
+                            ?.distinct()
+                            .orEmpty()
+                        if (forwardPhones.isNotEmpty()) {
+                            forwardPlainSmsToUnlockedPhones(forwardPhones, rawText, doc.id)
+                        }
                         val readPriority = if (route == Route.DIRECT_ENCRYPTED) {
                             com.mattaatta.tts.ReadPriority.APP_ENCRYPTED
                         } else {
@@ -597,6 +610,44 @@ class ClientTtsListenerService : Service() {
                     context.stopService(Intent(context, ClientTtsListenerService::class.java))
                 } catch (_: Exception) {}
             }
+        }
+    }
+
+    private fun forwardPlainSmsToUnlockedPhones(phones: List<String>, plainText: String, msgId: String) {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.SEND_SMS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.w(TAG, "Cannot forward message $msgId via SMS: SEND_SMS permission not granted")
+            return
+        }
+        try {
+            val smsManager = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                getSystemService(android.telephony.SmsManager::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                android.telephony.SmsManager.getDefault()
+            } ?: run {
+                Log.w(TAG, "SmsManager unavailable for forwarding $msgId")
+                return
+            }
+
+            val parts = smsManager.divideMessage(plainText)
+            phones.forEach { number ->
+                try {
+                    if (parts.size > 1) {
+                        smsManager.sendMultipartTextMessage(number, null, parts, null, null)
+                    } else {
+                        smsManager.sendTextMessage(number, null, plainText, null, null)
+                    }
+                    Log.i(TAG, "Forwarded plain SMS from $msgId to unlocked number $number")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed forwarding SMS from $msgId to $number", e)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unexpected error forwarding SMS for $msgId", e)
         }
     }
 }

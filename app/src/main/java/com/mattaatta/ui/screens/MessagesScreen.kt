@@ -175,6 +175,7 @@ fun MessagesScreen(
     var multipleUnpairedCount by remember { mutableStateOf(0) }
     var pendingIgnoreNoPhone by remember { mutableStateOf(false) }
     var pendingCreatePendingNoPhone by remember { mutableStateOf(false) }
+    var forwardToUnlockedPhone by remember { mutableStateOf(false) }
 
     // Map of clientId -> isSelected
     val clientSelectionState = remember { mutableStateMapOf<Int, Boolean>() }
@@ -2085,6 +2086,28 @@ fun MessagesScreen(
                         }
                     }
 
+                    // Checkbox strictly below routes row, shown whenever any route is selected
+                    val anyWizardRouteSelected = selectedWizardRouteStates.values.any { it != RouteSelectionState.NONE }
+                    if (anyWizardRouteSelected) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { forwardToUnlockedPhone = !forwardToUnlockedPhone }
+                                .padding(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = forwardToUnlockedPhone,
+                                onCheckedChange = { forwardToUnlockedPhone = it }
+                            )
+                            Text(
+                                text = "Reencaminhar pela App para nº com cadeado aberto (não encriptado)",
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+
                     // Schedule button strictly below the routes row
                     if (isScheduledFuture) {
                         Box(
@@ -2621,10 +2644,10 @@ fun MessagesScreen(
                         if (!hasNoPhoneChoice) {
                             val optBatchId = UUID.randomUUID().toString()
                             if (plainRoutes.isNotEmpty()) {
-                                viewModel.createScheduledMessage(ids, msgText, msgTs, instList, discStr, false, plainRoutes, false, batchId = optBatchId)
+                                viewModel.createScheduledMessage(ids, msgText, msgTs, instList, discStr, false, plainRoutes, false, batchId = optBatchId, forwardToUnlocked = forwardToUnlockedPhone)
                             }
                             if (encryptedRoutes.isNotEmpty()) {
-                                viewModel.createScheduledMessage(ids, msgText, msgTs, instList, discStr, false, encryptedRoutes, true, batchId = optBatchId)
+                                viewModel.createScheduledMessage(ids, msgText, msgTs, instList, discStr, false, encryptedRoutes, true, batchId = optBatchId, forwardToUnlocked = forwardToUnlockedPhone)
                             }
                             return
                         }
@@ -2644,7 +2667,8 @@ fun MessagesScreen(
                                     forceNow = false,
                                     routes = listOf(route),
                                     encrypt = encrypt,
-                                    batchId = sharedBatchId
+                                    batchId = sharedBatchId,
+                                    forwardToUnlocked = forwardToUnlockedPhone
                                 )
                             }
                             if (pendingCreatePendingNoPhone && unreadyIds.isNotEmpty()) {
@@ -2686,6 +2710,7 @@ fun MessagesScreen(
 
                     pendingIgnoreNoPhone = false
                     pendingCreatePendingNoPhone = false
+                    forwardToUnlockedPhone = false
                     showSendConfirmation = false
                     showCreateWizard = false
                     if (isConfirmInfoMode) {
@@ -2941,7 +2966,19 @@ fun MessagesScreen(
                                     HorizontalDivider()
                                     liveBatch.messages.forEachIndexed { rowIdx, msg ->
                                         val routeText = routeLabels[msg.route] ?: msg.route.name
-                                        val statusText = if (msg.delivered) "✅ Entregue" else "⏳ Pendente"
+                                        val dStatus = msg.resolvedDeliveryStatus()
+                                        val statusText = when (dStatus) {
+                                            com.mattaatta.model.DeliveryStatus.DELIVERED -> "✅ Entregue"
+                                            com.mattaatta.model.DeliveryStatus.SENT -> "📤 Enviado"
+                                            com.mattaatta.model.DeliveryStatus.FAILED -> "❌ Falhou"
+                                            com.mattaatta.model.DeliveryStatus.PENDING -> "⏳ Pendente"
+                                        }
+                                        val statusColor = when (dStatus) {
+                                            com.mattaatta.model.DeliveryStatus.DELIVERED -> MattaattaColors.Success
+                                            com.mattaatta.model.DeliveryStatus.SENT -> MaterialTheme.colorScheme.primary
+                                            com.mattaatta.model.DeliveryStatus.FAILED -> MaterialTheme.colorScheme.error
+                                            com.mattaatta.model.DeliveryStatus.PENDING -> MaterialTheme.colorScheme.error
+                                        }
                                         val bgColor = if (rowIdx % 2 == 0) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                         Row(
                                             modifier = Modifier
@@ -2956,7 +2993,7 @@ fun MessagesScreen(
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
-                                                color = if (msg.delivered) MattaattaColors.Success else MaterialTheme.colorScheme.error,
+                                                color = statusColor,
                                                 modifier = Modifier.width(92.dp)
                                             )
                                             Text(routeText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(80.dp))

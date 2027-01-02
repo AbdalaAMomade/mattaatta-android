@@ -129,7 +129,8 @@ class MessageRepository(private val database: AppDatabase) {
             "retryOfMessageId" to msg.retryOfMessageId,
             "batchId" to msg.batchId,
             "disciplines" to msg.disciplines,
-            "institutions" to msg.institutions
+            "institutions" to msg.institutions,
+            "deliveryStatus" to msg.resolvedDeliveryStatus().name
         )
 
         fun fromDocument(doc: DocumentSnapshot): Message? {
@@ -148,6 +149,7 @@ class MessageRepository(private val database: AppDatabase) {
                     ?.map { it.trim() }?.filter { it.isNotBlank() }?.distinct().orEmpty()
                 val institutions = (doc.get("institutions") as? List<*>)?.filterIsInstance<String>()
                     ?.map { it.trim() }?.filter { it.isNotBlank() }?.distinct().orEmpty()
+                val deliveryStatus = com.mattaatta.model.DeliveryStatus.fromName(doc.getString("deliveryStatus"))
                 Message(
                     id = id,
                     clientId = clientId,
@@ -159,7 +161,8 @@ class MessageRepository(private val database: AppDatabase) {
                     retryOfMessageId = retryOfMessageId,
                     batchId = batchId,
                     disciplines = disciplines,
-                    institutions = institutions
+                    institutions = institutions,
+                    deliveryStatus = deliveryStatus
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to parse message document ${doc.id}", e)

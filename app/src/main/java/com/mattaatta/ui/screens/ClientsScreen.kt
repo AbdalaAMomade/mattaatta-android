@@ -287,7 +287,7 @@ fun ClientsScreen(
             ClientFilter.PAID -> client.isPaid()
             ClientFilter.NO_PHONE -> client.phones.isEmpty()
             ClientFilter.NO_INSTITUTION -> client.institutions.isEmpty()
-            ClientFilter.NO_COURSE -> client.institutions.isNotEmpty() && client.hasInstitutionWithoutCourse(viewModel.institutionCourses)
+            ClientFilter.NO_COURSE -> client.hasInstitutionWithoutCourse(viewModel.institutionCourses)
         }
         matchesSearch && matchesFilter
     }.sortedWith(compareBy(java.text.Collator.getInstance(Locale("pt", "PT"))) { it.name })
@@ -425,7 +425,7 @@ fun ClientsScreen(
             val noPhoneCount = remember(viewModel.clients) { viewModel.clients.count { it.phones.isEmpty() } }
             val noInstCount = remember(viewModel.clients) { viewModel.clients.count { it.institutions.isEmpty() } }
             val noCourseCount = remember(viewModel.clients, viewModel.institutionCourses) {
-                viewModel.clients.count { it.institutions.isNotEmpty() && it.hasInstitutionWithoutCourse(viewModel.institutionCourses) }
+                viewModel.clients.count { it.hasInstitutionWithoutCourse(viewModel.institutionCourses) }
             }
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1443,10 +1443,6 @@ fun ClientsScreen(
                             errorMessage = "Selecione o género do cliente (Feminino ou Masculino)."
                         } else if (!com.mattaatta.model.isValidOptionalEmail(emailInput)) {
                             errorMessage = "E-mail inválido."
-                        } else if (chosenInstsList.isEmpty()) {
-                            errorMessage = "Selecione pelo menos uma instituição."
-                        } else if (chosenCoursesList.isEmpty()) {
-                            errorMessage = "Selecione pelo menos um curso."
                         } else {
                             val newClient = Client(
                                 id = com.mattaatta.model.generateUniqueClientId(viewModel.clients.map { it.id }),
@@ -3307,6 +3303,13 @@ fun ClientsScreen(
                                                     fontSize = 12.sp
                                                 )
                                             }
+                                            if (proposedClient.gender != targetClient.gender && com.mattaatta.model.GenderValues.isValid(proposedClient.gender)) {
+                                                Text(
+                                                    "Género: ${com.mattaatta.model.GenderValues.label(targetClient.gender)} → ${com.mattaatta.model.GenderValues.label(proposedClient.gender)}",
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                             val oldPhones = targetClient.phones.map { it.number }
                                             val newPhones = proposedClient.phones.map { it.number }
                                             val addedPhones = newPhones.filter { it !in oldPhones }
@@ -3343,6 +3346,7 @@ fun ClientsScreen(
                                             }
                                         } else {
                                             if (!payload.email.isNullOrBlank()) Text("E-mail: ${payload.email}", fontSize = 12.sp)
+                                            if (com.mattaatta.model.GenderValues.isValid(payload.gender)) Text("Género: ${com.mattaatta.model.GenderValues.label(payload.gender)}", fontSize = 12.sp)
                                             if (payload.phones.isNotEmpty()) Text("Telefones: ${payload.phones.joinToString(", ") { it.number }}", fontSize = 12.sp)
                                             if (payload.institutions.isNotEmpty()) Text("Instituições: ${payload.institutions.joinToString(", ")}", fontSize = 12.sp)
                                             if (payload.courses.isNotEmpty()) Text("Cursos: ${payload.courses.joinToString(", ")}", fontSize = 12.sp)
@@ -3449,6 +3453,7 @@ private fun RemoteProfileAdditionDialog(
     val existingPhoneKeys = existingClient?.phones?.map { it.number.replace(Regex("\\s+"), "") }?.toSet() ?: emptySet()
 
     var emailInput by remember(existingClient?.id) { mutableStateOf(existingClient?.email ?: "") }
+    var selectedGender by remember(existingClient?.id) { mutableStateOf(existingClient?.gender ?: "") }
     var phoneInput by remember { mutableStateOf("") }
     val phonesList = remember(existingClient?.id) {
         mutableStateListOf<Phone>().apply {
@@ -3469,15 +3474,9 @@ private fun RemoteProfileAdditionDialog(
             }
         }
     }
-    val selectedDiscs = remember(existingClient?.id, catalogDiscs) {
-        mutableStateMapOf<String, Boolean>().apply {
-            existingClient?.disciplines?.forEach { put(it, true) }
-        }
-    }
 
     var instDropdownExpanded by remember { mutableStateOf(false) }
     var courseDropdownExpanded by remember { mutableStateOf(false) }
-    var discDropdownExpanded by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
@@ -3492,7 +3491,6 @@ private fun RemoteProfileAdditionDialog(
 
     val instOptions = if (allowAddNew) catalogInsts else catalogInsts.filter { it in existingInstSet }
     val courseKeyOptions = if (allowAddNew) availableCourseKeys else availableCourseKeys.filter { it in existingCourseKeySet }
-    val discOptions = if (allowAddNew) availableDiscs else availableDiscs.filter { it in existingDiscSet }
 
     AlertDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
@@ -3525,6 +3523,26 @@ private fun RemoteProfileAdditionDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // Género
+                val canEditGender = allowUpdateExisting || (existingClient?.gender.isNullOrBlank() && allowAddNew)
+                Text("Género:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        com.mattaatta.model.GenderValues.FEMALE,
+                        com.mattaatta.model.GenderValues.MALE
+                    ).forEach { gValue ->
+                        FilterChip(
+                            selected = selectedGender == gValue,
+                            onClick = { if (canEditGender) selectedGender = gValue },
+                            enabled = canEditGender,
+                            label = { Text(com.mattaatta.model.GenderValues.label(gValue), fontSize = 12.sp) }
+                        )
+                    }
+                }
 
                 // Telefones
                 Text("Telefone(s):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -3711,69 +3729,52 @@ private fun RemoteProfileAdditionDialog(
                         }
                     }
 
-                    // 3. Dropdown de Disciplinas
-                    Text("Disciplinas (operador):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    val chosenDiscList = selectedDiscs.filter { it.value && it.key in availableDiscs }.keys.toList()
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { discDropdownExpanded = true },
-                            enabled = discOptions.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
+                    // 3. Disciplinas carregadas automaticamente (lista fixa para confirmação)
+                    Text("Disciplinas (carregadas automaticamente):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    when {
+                        chosenCourseKeys.isEmpty() -> {
+                            Text(
+                                text = "Escolha primeiro um curso para ver as disciplinas associadas.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        availableDiscs.isEmpty() -> {
+                            Text(
+                                text = "Sem disciplinas configuradas para o(s) curso(s) selecionado(s).",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        else -> {
+                            Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant
+                                )
                             ) {
-                                Text(
-                                    text = when {
-                                        chosenCourseKeys.isEmpty() -> "Escolha primeiro um curso"
-                                        discOptions.isEmpty() -> "Sem disciplinas disponíveis"
-                                        chosenDiscList.isEmpty() -> "Selecionar disciplina..."
-                                        else -> "${chosenDiscList.size} selecionada(s)"
-                                    },
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = discDropdownExpanded,
-                            onDismissRequest = { discDropdownExpanded = false }
-                        ) {
-                            discOptions.forEach { disc ->
-                                val isSelected = selectedDiscs[disc] == true
-                                val isLocked = !allowUpdateExisting && disc in existingDiscSet
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Checkbox(checked = isSelected, onCheckedChange = null, enabled = !isLocked)
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(disc, fontSize = 12.sp)
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Confirme as disciplinas do(s) curso(s) selecionado(s):",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        availableDiscs.forEach { disc ->
+                                            SuggestionChip(
+                                                onClick = {},
+                                                enabled = false,
+                                                label = { Text(disc, fontSize = 11.sp) }
+                                            )
                                         }
-                                    },
-                                    enabled = !isLocked,
-                                    onClick = {
-                                        if (!isLocked) selectedDiscs[disc] = !isSelected
                                     }
-                                )
-                            }
-                        }
-                    }
-                    if (chosenDiscList.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            chosenDiscList.forEach { disc ->
-                                val isLocked = !allowUpdateExisting && disc in existingDiscSet
-                                InputChip(
-                                    selected = true,
-                                    onClick = { if (!isLocked) selectedDiscs[disc] = false },
-                                    label = { Text(disc, fontSize = 11.sp) },
-                                    trailingIcon = if (!isLocked) {
-                                        { Icon(Icons.Default.Close, contentDescription = "Remover", modifier = Modifier.size(14.dp)) }
-                                    } else null
-                                )
+                                }
                             }
                         }
                     }
@@ -3789,7 +3790,7 @@ private fun RemoteProfileAdditionDialog(
                 enabled = !submitting,
                 onClick = {
                     val chosenCourseNames = chosenCourseKeys.map { it.substringAfter("::") }.distinct()
-                    val chosenDiscList = selectedDiscs.filter { it.value && it.key in availableDiscs }.keys.toList()
+                    val chosenDiscList = availableDiscs
                     val finalPhones = phonesList.toMutableList()
                     if (allowAddNew) {
                         val typed = phoneInput.trim()
@@ -3802,6 +3803,7 @@ private fun RemoteProfileAdditionDialog(
                     }
                     val payload = com.mattaatta.model.ProfileAdditionPayload(
                         email = emailInput.trim().takeIf { it.isNotEmpty() },
+                        gender = selectedGender.takeIf { com.mattaatta.model.GenderValues.isValid(it) },
                         phones = finalPhones,
                         institutions = chosenInsts,
                         courses = chosenCourseNames,

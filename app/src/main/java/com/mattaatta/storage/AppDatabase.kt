@@ -124,7 +124,8 @@ data class MessageEntity(
     val retryOfMessageId: String? = null,
     val batchId: String? = null,
     val disciplinesJson: String = "[]",
-    val institutionsJson: String = "[]"
+    val institutionsJson: String = "[]",
+    val deliveryStatus: String? = null
 ) {
     fun toDomain(): Message {
         val gson = Gson()
@@ -143,7 +144,8 @@ data class MessageEntity(
             retryOfMessageId = retryOfMessageId,
             batchId = batchId,
             disciplines = discs,
-            institutions = insts
+            institutions = insts,
+            deliveryStatus = com.mattaatta.model.DeliveryStatus.fromName(deliveryStatus)
         )
     }
 
@@ -161,7 +163,8 @@ data class MessageEntity(
                 retryOfMessageId = msg.retryOfMessageId,
                 batchId = msg.batchId,
                 disciplinesJson = gson.toJson(msg.disciplines),
-                institutionsJson = gson.toJson(msg.institutions)
+                institutionsJson = gson.toJson(msg.institutions),
+                deliveryStatus = msg.resolvedDeliveryStatus().name
             )
         }
     }
@@ -187,6 +190,9 @@ interface MessageDao {
     @Query("SELECT * FROM messages ORDER BY timestamp ASC")
     suspend fun getAllMessages(): List<MessageEntity>
 
+    @Query("SELECT * FROM messages WHERE id = :msgId LIMIT 1")
+    suspend fun getMessageById(msgId: String): MessageEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: MessageEntity)
 
@@ -200,7 +206,7 @@ interface MessageDao {
     suspend fun deleteMessages(msgIds: List<String>)
 }
 
-@Database(entities = [ClientEntity::class, MessageEntity::class], version = 14, exportSchema = false)
+@Database(entities = [ClientEntity::class, MessageEntity::class], version = 15, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun clientDao(): ClientDao
     abstract fun messageDao(): MessageDao
@@ -307,6 +313,12 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_14_15 = object : androidx.room.migration.Migration(14, 15) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN deliveryStatus TEXT DEFAULT NULL")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -314,7 +326,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "mattaatta_database"
                 )
-                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                     .build()
                 INSTANCE = instance
                 instance

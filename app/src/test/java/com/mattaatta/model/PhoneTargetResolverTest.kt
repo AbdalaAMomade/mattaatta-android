@@ -5,26 +5,30 @@ import org.junit.Test
 
 class PhoneTargetResolverTest {
     @Test
-    fun encryptedSendsOnlyToPadlockedPhones() {
+    fun encryptedSendsEncryptedToLockedAndPlainToUnlocked() {
         val phones = listOf(
             Phone("+258841111111", encrypted = false),
             Phone("+258822222222", encrypted = true),
             Phone("+258873333333", encrypted = true)
         )
         assertEquals(
-            listOf("+258822222222", "+258873333333"),
-            PhoneTargetResolver.resolveSmsTargets(phones, encrypt = true)
+            listOf(
+                PhoneTargetResolver.SmsTarget("+258841111111", encrypt = false),
+                PhoneTargetResolver.SmsTarget("+258822222222", encrypt = true),
+                PhoneTargetResolver.SmsTarget("+258873333333", encrypt = true)
+            ),
+            PhoneTargetResolver.resolveSmsDispatchTargets(phones, requestEncrypt = true)
         )
     }
 
     @Test
-    fun encryptedReturnsEmptyWhenNoPhoneHasPadlock() {
+    fun encryptedSendsPlainWhenOnlyUnlockedPhonesExist() {
         val phones = listOf(
             Phone("+258841111111", encrypted = false)
         )
         assertEquals(
-            emptyList<String>(),
-            PhoneTargetResolver.resolveSmsTargets(phones, encrypt = true)
+            listOf(PhoneTargetResolver.SmsTarget("+258841111111", encrypt = false)),
+            PhoneTargetResolver.resolveSmsDispatchTargets(phones, requestEncrypt = true)
         )
     }
 

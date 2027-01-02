@@ -97,40 +97,48 @@ class ScheduledMessageWorker(
                 for (route in routes) {
                     val shouldEncrypt = target.encrypted || route == Route.DIRECT_ENCRYPTED
                     val actualRoute = if (shouldEncrypt && route == Route.APP_DIRETO) Route.DIRECT_ENCRYPTED else route
-                    val smsTargets: List<String?> = if (actualRoute == Route.SIM && client != null) {
-                        val resolved = com.mattaatta.model.PhoneTargetResolver.resolveSmsTargets(client.phones, shouldEncrypt)
-                        if (resolved.isEmpty()) continue
-                        resolved
-                    } else {
-                        listOf(client?.phones?.firstOrNull()?.number)
-                    }
-                    var encryptionFailed = false
-                    val actualText = if (shouldEncrypt) {
-                        if (link == null) {
-                            Log.w(TAG, "Scheduled encrypted msg saved as pending for unpaired client #$clientId")
-                            encryptionFailed = true
-                            target.text
+                    val smsTargets: List<com.mattaatta.model.PhoneTargetResolver.SmsTarget> =
+                        if (actualRoute == Route.SIM && client != null) {
+                            val resolved = com.mattaatta.model.PhoneTargetResolver.resolveSmsDispatchTargets(client.phones, shouldEncrypt)
+                            if (resolved.isEmpty()) continue
+                            resolved
                         } else {
-                            val encrypted = E2eeCrypto.encrypt(target.text, link.key)
-                            if (encrypted == null) {
-                                Log.w(TAG, "Scheduled encrypted msg failed to encrypt; saved as pending for client #$clientId")
+                            listOf(
+                                com.mattaatta.model.PhoneTargetResolver.SmsTarget(
+                                    number = client?.phones?.firstOrNull()?.number.orEmpty(),
+                                    encrypt = shouldEncrypt
+                                )
+                            )
+                        }
+
+                    for (smsTarget in smsTargets) {
+                        val phone = smsTarget.number
+                        var encryptionFailed = false
+                        val actualText = if (smsTarget.encrypt) {
+                            if (link == null) {
+                                Log.w(TAG, "Scheduled encrypted msg saved as pending for unpaired client #$clientId")
                                 encryptionFailed = true
                                 target.text
                             } else {
-                                encrypted
+                                val encrypted = E2eeCrypto.encrypt(target.text, link.key)
+                                if (encrypted == null) {
+                                    Log.w(TAG, "Scheduled encrypted msg failed to encrypt; saved as pending for client #$clientId")
+                                    encryptionFailed = true
+                                    target.text
+                                } else {
+                                    encrypted
+                                }
                             }
+                        } else {
+                            target.text
                         }
-                    } else {
-                        target.text
-                    }
 
-                    for (phone in smsTargets) {
                         val msgId = UUID.randomUUID().toString()
                         val delivered = if (encryptionFailed) {
                             false
                         } else when (actualRoute) {
                             Route.SIM -> {
-                                if (phone.isNullOrBlank()) false
+                                if (phone.isBlank()) false
                                 else sendSms(applicationContext, phone, actualText, subId)
                             }
                             Route.APP_DIRETO -> {

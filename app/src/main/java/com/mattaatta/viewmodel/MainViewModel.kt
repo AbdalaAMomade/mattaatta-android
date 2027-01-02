@@ -253,6 +253,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         "hideFinancialInfo" to hideFinancialInfoInClientApp,
         "results" to client.results,
         "blocked" to client.blocked,
+        "gender" to client.gender,
         "operatorEmail" to (currentOperatorEmail ?: ""),
         "catalogSnapshot" to buildSanitizedCatalogMap()
     )
@@ -296,7 +297,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 courses = (map["courses"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
                 courseKeys = (map["courseKeys"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
                 blocked = map["blocked"] as? Boolean ?: false,
-                email = map["email"] as? String ?: ""
+                email = map["email"] as? String ?: "",
+                gender = map["gender"] as? String ?: ""
             )
             val opLabel = (map["operatorEmail"] as? String)?.takeIf { it.isNotBlank() }
             Pair(client, opLabel)
@@ -663,6 +665,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         doc.getString("cipher") ?: ""
                     } else {
                         doc.getString("text") ?: ""
+                    }
+                    if (rawText.isNotBlank()) {
+                        val existingAck = doc.getLong("deliveredByClientAtMs") ?: 0L
+                        if (existingAck <= 0L) {
+                            doc.reference.update("deliveredByClientAtMs", System.currentTimeMillis())
+                                .addOnFailureListener { e ->
+                                    Log.w("MainViewModel", "Failed sending foreground client delivery ACK for ${doc.id}", e)
+                                }
+                        }
                     }
                     Message(
                         id = id,
@@ -1388,14 +1399,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    fun deletePlayer(playerId: String) {
-        val removed = players.firstOrNull { it.id == playerId } ?: return
+    fun deletePlayer(playerId: String): Boolean {
+        val removed = players.firstOrNull { it.id == playerId } ?: return false
+        val linkedClients = clients.filter { it.playerId == playerId }
+        if (linkedClients.isNotEmpty()) {
+            addLog("Eliminação bloqueada: o jogador ${removed.name} está associado a ${linkedClients.size} cliente(s).")
+            return false
+        }
         players = players.filterNot { it.id == playerId }
         savePlayersToPrefs()
-        clients.filter { it.playerId == playerId }.forEach { client ->
-            updateClient(client.copy(playerId = null))
-        }
         addLog("Jogador removido: ${removed.name}")
+        return true
     }
 
     fun findPlayerConflict(targetClient: Client, playerId: String): Pair<Client, String>? {
@@ -2073,11 +2087,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var firebaseProjectId by mutableStateOf(prefs.getString("firebase_project_id", "mattaatta-app") ?: "mattaatta-app")
         private set
 
-    var twilioConfigured by mutableStateOf(false)
+    var smsGatewayConfig by mutableStateOf(
+        com.mattaatta.gateway.SmsGatewayManager.load(getApplication())
+    )
+        private set
+
+    var twilioConfigured by mutableStateOf(
+        smsGatewayConfig.isActiveConfigured()
+    )
         private set
 
     fun updateTwilioConfigured(configured: Boolean) {
         twilioConfigured = configured
+    }
+
+    fun updateSmsGatewayConfig(config: com.mattaatta.gateway.SmsGatewayConfig) {
+        smsGatewayConfig = config
+        twilioConfigured = config.isActiveConfigured()
+        com.mattaatta.gateway.SmsGatewayManager.save(getApplication(), config)
+        addLog("Configuração de Gateway SMS guardada (ativo: ${config.activeProvider.label}).")
+    }
+
+    fun selectActiveSmsGateway(provider: com.mattaatta.gateway.SmsGatewayProvider) {
+        val updated = smsGatewayConfig.copy(activeProvider = provider)
+        updateSmsGatewayConfig(updated)
     }
 
     fun generateOperatorQrBitmap(): android.graphics.Bitmap? {
@@ -2531,6 +2564,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadClientCatalogCache()
         loadFavoriteRoutesFromPrefs()
         prefs.registerOnSharedPreferenceChangeListener(smsInboxPrefListener)
+        viewModelScope.launch {
+            com.mattaatta.service.SmsDeliveryEvents.events.collect { event ->
+                applyMessageDeliveryStatus(event.msgId, event.status, event.phoneNumber)
+            }
+        }
         listenToFirebaseMessages()
         startFirestoreRealtimeSync()
         startAutoDeleteTicker()
@@ -3207,6 +3245,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 messages = dbMessages
                 messageDrafts = savedDrafts
                 scheduledMessages = savedScheduled
+                syncPendingAppDeliveryAcks()
             }
         }
     }
@@ -4046,6 +4085,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         batchId: String? = null,
         disciplines: List<String> = emptyList(),
         institutions: List<String> = emptyList(),
+        forwardToUnlocked: Boolean = false,
         onResult: ((Boolean) -> Unit)? = null
     ) {
         val msgId = UUID.randomUUID().toString()
@@ -4075,7 +4115,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val shouldEncrypt = encrypt || route == Route.DIRECT_ENCRYPTED
+        val isSmsLikeRoute = route == Route.SIM ||
+            route == Route.TWILIO ||
+            route == Route.VONAGE ||
+            route == Route.MESSAGE_BIRD
+        val smsTargets = if (isSmsLikeRoute) {
+            com.mattaatta.model.SmsRecipientPolicy.resolveTargets(
+                phones = client?.phones.orEmpty(),
+                requestedEncrypt = encrypt,
+                explicitTargetPhone = targetPhone
+            )
+        } else {
+            emptyList()
+        }
+        val shouldEncrypt = if (isSmsLikeRoute) {
+            smsTargets.any { it.encrypt }
+        } else {
+            encrypt || route == Route.DIRECT_ENCRYPTED
+        }
         val actualRoute = if (shouldEncrypt && route == Route.APP_DIRETO) Route.DIRECT_ENCRYPTED else route
 
         var encryptionFailed = false
@@ -4130,79 +4187,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val phoneNum = targetPhone?.takeIf { it.isNotBlank() } ?: client?.phones?.firstOrNull()?.number
-
         viewModelScope.launch(Dispatchers.IO) {
             if (existingOriginal == null) {
                 messageRepository.insertMessage(msg)
             }
 
-            val delivered = when (actualRoute) {
+            val unlockedForwardPhones = if (forwardToUnlocked) {
+                client?.phones
+                    ?.filter { !it.encrypted && it.number.isNotBlank() }
+                    ?.map { it.number }
+                    ?.distinct()
+                    .orEmpty()
+            } else {
+                emptyList()
+            }
+
+            val dispatchStatus: com.mattaatta.model.DeliveryStatus = when (actualRoute) {
                 Route.DIRECT_ENCRYPTED -> {
-                    if (link == null) false else pushToChannel(link.channel, effectiveMsgId, cipher = actualText, text = null, route = actualRoute)
+                    if (link == null) {
+                        com.mattaatta.model.DeliveryStatus.FAILED
+                    } else if (pushToChannel(link.channel, effectiveMsgId, cipher = actualText, text = null, route = actualRoute, forwardToUnlockedPhones = unlockedForwardPhones)) {
+                        watchAppMessageDeliveryAck(link.channel, effectiveMsgId)
+                        com.mattaatta.model.DeliveryStatus.SENT
+                    } else {
+                        com.mattaatta.model.DeliveryStatus.FAILED
+                    }
                 }
                 Route.APP_DIRETO -> {
                     if (link == null) {
                         withContext(Dispatchers.Main) {
                             addLog("Envio App Direto falhou: cliente ${client?.name ?: "#$clientId"} não emparelhado.")
                         }
-                        false
+                        com.mattaatta.model.DeliveryStatus.FAILED
+                    } else if (pushToChannel(link.channel, effectiveMsgId, cipher = null, text = text, route = actualRoute, forwardToUnlockedPhones = unlockedForwardPhones)) {
+                        watchAppMessageDeliveryAck(link.channel, effectiveMsgId)
+                        com.mattaatta.model.DeliveryStatus.SENT
                     } else {
-                        pushToChannel(link.channel, effectiveMsgId, cipher = null, text = text, route = actualRoute)
+                        com.mattaatta.model.DeliveryStatus.FAILED
                     }
                 }
                 Route.SIM -> {
-                    if (phoneNum.isNullOrBlank()) {
+                    if (smsTargets.isEmpty()) {
                         withContext(Dispatchers.Main) {
                             addLog("Envio via SIM falhou: cliente sem número válido.")
                         }
-                        false
+                        com.mattaatta.model.DeliveryStatus.FAILED
                     } else {
-                        val wireText = if (!shouldEncrypt && !isReceipt) {
-                            com.mattaatta.tts.SmsTtsParser.tagOutgoingSms(actualText)
-                        } else {
-                            actualText
-                        }
-                        sendSmsReal(phoneNum, wireText)
+                        val allAccepted = smsTargets.map { target ->
+                            val isPadlockedPhone = client?.phones?.any { it.number == target.phoneNumber && it.encrypted } == true
+                            val wireText = if (target.encrypt) {
+                                actualText
+                            } else if (!isReceipt && isPadlockedPhone) {
+                                com.mattaatta.tts.SmsTtsParser.tagOutgoingSms(text)
+                            } else {
+                                text
+                            }
+                            sendSmsReal(target.phoneNumber, wireText, effectiveMsgId)
+                        }.all { it }
+                        if (allAccepted) com.mattaatta.model.DeliveryStatus.PENDING else com.mattaatta.model.DeliveryStatus.FAILED
                     }
                 }
-                Route.TWILIO -> {
-                    if (phoneNum.isNullOrBlank()) {
+                Route.TWILIO, Route.VONAGE, Route.MESSAGE_BIRD -> {
+                    if (smsTargets.isEmpty()) {
                         withContext(Dispatchers.Main) {
                             addLog("Envio via Gateway falhou: cliente sem número válido.")
                         }
-                        false
+                        com.mattaatta.model.DeliveryStatus.FAILED
                     } else {
-                        val wireText = if (!shouldEncrypt && !isReceipt) {
-                            com.mattaatta.tts.SmsTtsParser.tagOutgoingSms(actualText)
-                        } else {
-                            actualText
-                        }
-                        sendViaTwilioCloudFunction(phoneNum, wireText)
+                        val allAccepted = smsTargets.map { target ->
+                            val isPadlockedPhone = client?.phones?.any { it.number == target.phoneNumber && it.encrypted } == true
+                            val wireText = if (target.encrypt) {
+                                actualText
+                            } else if (!isReceipt && isPadlockedPhone) {
+                                com.mattaatta.tts.SmsTtsParser.tagOutgoingSms(text)
+                            } else {
+                                text
+                            }
+                            sendViaActiveGateway(target.phoneNumber, wireText)
+                        }.all { it }
+                        if (allAccepted) com.mattaatta.model.DeliveryStatus.SENT else com.mattaatta.model.DeliveryStatus.FAILED
                     }
-                }
-                Route.VONAGE, Route.MESSAGE_BIRD -> {
-                    withContext(Dispatchers.Main) {
-                        addLog("Rota $actualRoute não configurada no servidor.")
-                    }
-                    false
                 }
             }
 
-            if (delivered) {
-                val deliveredMsg = if (existingOriginal != null) {
-                    existingOriginal.copy(delivered = true, route = actualRoute, text = actualText)
+            if (dispatchStatus != com.mattaatta.model.DeliveryStatus.PENDING) {
+                val isDelivered = dispatchStatus == com.mattaatta.model.DeliveryStatus.DELIVERED
+                val updatedMsg = if (existingOriginal != null) {
+                    existingOriginal.copy(
+                        delivered = isDelivered,
+                        deliveryStatus = dispatchStatus,
+                        route = actualRoute,
+                        text = actualText
+                    )
                 } else {
-                    msg.copy(delivered = true)
+                    msg.copy(delivered = isDelivered, deliveryStatus = dispatchStatus)
                 }
-                messageRepository.insertMessage(deliveredMsg)
+                messageRepository.insertMessage(updatedMsg)
                 withContext(Dispatchers.Main) {
-                    messages = messages.map { if (it.id == effectiveMsgId) deliveredMsg else it }
+                    messages = messages.map { if (it.id == effectiveMsgId) updatedMsg else it }
                     scheduleChangeTriggeredBackup()
                 }
             }
             withContext(Dispatchers.Main) {
-                onResult?.invoke(delivered)
+                onResult?.invoke(dispatchStatus != com.mattaatta.model.DeliveryStatus.FAILED)
             }
         }
     }
@@ -4354,7 +4441,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         msgId: String,
         cipher: String?,
         text: String?,
-        route: Route
+        route: Route,
+        forwardToUnlockedPhones: List<String> = emptyList()
     ): Boolean {
         return try {
             val nowMs = System.currentTimeMillis()
@@ -4364,6 +4452,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "route" to route.name,
                 "sentByOperator" to true
             )
+            if (forwardToUnlockedPhones.isNotEmpty()) {
+                payload["forwardToUnlockedPhones"] = forwardToUnlockedPhones
+            }
             if (appMsgAutoDeleteEnabled) {
                 val expiryMs = com.mattaatta.tts.AutoDeleteHelper.computeExpiryMs(nowMs, appMsgAutoDeleteMinutes)
                 payload["autoDeleteAtMs"] = expiryMs
@@ -4387,6 +4478,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             false
         }
+    }
+
+    private suspend fun sendViaActiveGateway(phoneNumber: String, text: String): Boolean {
+        val config = smsGatewayConfig
+        val result = com.mattaatta.gateway.SmsGatewayManager.send(config, phoneNumber, text)
+        withContext(Dispatchers.Main) {
+            addLog(result.detail)
+        }
+        return result.ok
     }
 
     private suspend fun sendViaTwilioCloudFunction(phoneNumber: String, text: String): Boolean {
@@ -4449,7 +4549,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun sendSmsReal(phoneNumber: String, text: String): Boolean {
+    private fun applyMessageDeliveryStatus(
+        msgId: String,
+        newStatus: com.mattaatta.model.DeliveryStatus,
+        detailLabel: String = ""
+    ) {
+        val current = messages.find { it.id == msgId } ?: return
+        // Never downgrade a confirmed DELIVERED message back to SENT or PENDING.
+        if (current.resolvedDeliveryStatus() == com.mattaatta.model.DeliveryStatus.DELIVERED &&
+            newStatus != com.mattaatta.model.DeliveryStatus.DELIVERED
+        ) {
+            return
+        }
+        val updated = current.copy(
+            delivered = newStatus == com.mattaatta.model.DeliveryStatus.DELIVERED,
+            deliveryStatus = newStatus
+        )
+        messages = messages.map { if (it.id == msgId) updated else it }
+        viewModelScope.launch(Dispatchers.IO) {
+            messageRepository.insertMessage(updated)
+        }
+        val suffix = if (detailLabel.isNotBlank()) " ($detailLabel)" else ""
+        when (newStatus) {
+            com.mattaatta.model.DeliveryStatus.SENT -> addLog("📤 Mensagem enviada pela rede$suffix.")
+            com.mattaatta.model.DeliveryStatus.DELIVERED -> addLog("✅ Entrega confirmada$suffix.")
+            com.mattaatta.model.DeliveryStatus.FAILED -> addLog("❌ Falha no envio/entrega$suffix.")
+            com.mattaatta.model.DeliveryStatus.PENDING -> {}
+        }
+    }
+
+    private val watchedAckMsgIds = mutableSetOf<String>()
+
+    fun syncPendingAppDeliveryAcks() {
+        if (!isOperatorMode) return
+        val pendingAppMsgs = messages.filter {
+            !it.delivered && (it.route == Route.APP_DIRETO || it.route == Route.DIRECT_ENCRYPTED)
+        }
+        for (msg in pendingAppMsgs) {
+            val link = clients.find { it.id == msg.clientId }?.link ?: continue
+            watchAppMessageDeliveryAck(link.channel, msg.id)
+        }
+    }
+
+    private fun watchAppMessageDeliveryAck(channelId: String, msgId: String) {
+        if (!watchedAckMsgIds.add(msgId)) return
+        val firestore = FirebaseFirestore.getInstance()
+        val docRef = firestore.collection("channels").document(channelId).collection("messages").document(msgId)
+        var registration: com.google.firebase.firestore.ListenerRegistration? = null
+        registration = docRef.addSnapshotListener { snap, err ->
+            if (err != null) {
+                Log.w("MainViewModel", "Error watching delivery ACK for $msgId", err)
+                watchedAckMsgIds.remove(msgId)
+                return@addSnapshotListener
+            }
+            val ackMs = snap?.getLong("deliveredByClientAtMs")
+            if (ackMs != null && ackMs > 0L) {
+                viewModelScope.launch(Dispatchers.Main) {
+                    applyMessageDeliveryStatus(msgId, com.mattaatta.model.DeliveryStatus.DELIVERED, "App")
+                }
+                registration?.remove()
+                watchedAckMsgIds.remove(msgId)
+            }
+        }
+    }
+
+    private fun sendSmsReal(phoneNumber: String, text: String, msgId: String = ""): Boolean {
         try {
             val context = getApplication<Application>()
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
@@ -4476,13 +4640,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (smsManager != null) {
                 val parts = smsManager.divideMessage(text)
-                if (parts.size > 1) {
-                    smsManager.sendMultipartTextMessage(phoneNumber, null, parts, null, null)
-                } else {
-                    smsManager.sendTextMessage(phoneNumber, null, text, null, null)
+                val piFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                fun buildPi(action: String, partIdx: Int): android.app.PendingIntent? {
+                    if (msgId.isBlank()) return null
+                    val intent = android.content.Intent(context, com.mattaatta.service.SmsDeliveryReceiver::class.java).apply {
+                        this.action = action
+                        putExtra(com.mattaatta.service.SmsDeliveryReceiver.EXTRA_MSG_ID, msgId)
+                        putExtra(com.mattaatta.service.SmsDeliveryReceiver.EXTRA_PHONE_NUMBER, phoneNumber)
+                    }
+                    val reqCode = ("$action|$msgId|$phoneNumber|$partIdx").hashCode()
+                    return android.app.PendingIntent.getBroadcast(context, reqCode, intent, piFlags)
                 }
-                Log.i("MainViewModel", "SMS sent successfully to $phoneNumber using SIM ID $subId (${parts.size} part(s))")
-                addLog("✅ SMS enviado com sucesso via SIM (ID: $subId) para $phoneNumber")
+
+                if (parts.size > 1) {
+                    val sentIntents = ArrayList(parts.indices.map { buildPi(com.mattaatta.service.SmsDeliveryReceiver.ACTION_SMS_SENT, it) })
+                    val deliveryIntents = ArrayList(parts.indices.map { buildPi(com.mattaatta.service.SmsDeliveryReceiver.ACTION_SMS_DELIVERED, it) })
+                    smsManager.sendMultipartTextMessage(phoneNumber, null, parts, sentIntents, deliveryIntents)
+                } else {
+                    smsManager.sendTextMessage(
+                        phoneNumber,
+                        null,
+                        text,
+                        buildPi(com.mattaatta.service.SmsDeliveryReceiver.ACTION_SMS_SENT, 0),
+                        buildPi(com.mattaatta.service.SmsDeliveryReceiver.ACTION_SMS_DELIVERED, 0)
+                    )
+                }
+                Log.i("MainViewModel", "SMS handed to modem for $phoneNumber using SIM ID $subId (${parts.size} part(s))")
+                addLog("📤 SMS encaminhado via SIM (ID: $subId) para $phoneNumber; a aguardar confirmação da operadora.")
                 return true
             } else {
                 addLog("⚠️ SmsManager nulo ao tentar enviar SMS para $phoneNumber")
@@ -4564,7 +4748,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         forceNow: Boolean,
         routes: List<Route> = listOf(Route.SIM),
         encrypt: Boolean = false,
-        batchId: String? = null
+        batchId: String? = null,
+        forwardToUnlocked: Boolean = false
     ) {
         updateLastEncryptEnabled(encrypt)
         if (routes.isNotEmpty()) {
@@ -4599,22 +4784,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 for (route in uniqueRoutes) {
                     val isSmsRoute = route == Route.SIM || route == Route.TWILIO || route == Route.VONAGE || route == Route.MESSAGE_BIRD
                     if (isSmsRoute && client != null) {
-                        val targets = com.mattaatta.model.PhoneTargetResolver.resolveSmsTargets(client.phones, encrypt)
+                        val targets = com.mattaatta.model.PhoneTargetResolver.resolveSmsDispatchTargets(client.phones, encrypt)
                         if (targets.isEmpty()) {
-                            if (encrypt) {
-                                addLog("Envio SMS encriptado ignorado: ${client.name} não tem número com cadeado fechado (no telemóvel com o app).")
-                            } else {
-                                addLog("Envio SMS ignorado: ${client.name} não tem número de telefone registado.")
-                            }
+                            addLog("Envio SMS ignorado: ${client.name} não tem número de telefone registado.")
                             continue
                         }
-                        targets.forEach { targetNumber ->
+                        targets.forEach { target ->
                             sendMessage(
                                 clientId = cid,
                                 text = text,
                                 route = route,
-                                encrypt = encrypt,
-                                targetPhone = targetNumber,
+                                encrypt = target.encrypt,
+                                targetPhone = target.number,
                                 batchId = effectiveBatchId,
                                 disciplines = discList,
                                 institutions = instList
@@ -4628,7 +4809,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             encrypt = encrypt,
                             batchId = effectiveBatchId,
                             disciplines = discList,
-                            institutions = instList
+                            institutions = instList,
+                            forwardToUnlocked = forwardToUnlocked
                         )
                     }
                 }
@@ -4647,20 +4829,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             for (route in routesToUse) {
                 val isSmsRoute = route == Route.SIM || route == Route.TWILIO || route == Route.VONAGE || route == Route.MESSAGE_BIRD
                 if (isSmsRoute && client != null) {
-                    val targets = com.mattaatta.model.PhoneTargetResolver.resolveSmsTargets(client.phones, sched.encrypted)
+                    val targets = com.mattaatta.model.PhoneTargetResolver.resolveSmsDispatchTargets(client.phones, sched.encrypted)
                     if (targets.isEmpty()) {
-                        if (sched.encrypted) {
-                            addLog("Envio agendado encriptado ignorado: ${client.name} não tem número com cadeado fechado.")
-                        }
+                        addLog("Envio agendado SMS ignorado: ${client.name} não tem número de telefone registado.")
                         continue
                     }
-                    targets.forEach { targetNumber ->
+                    targets.forEach { target ->
                         sendMessage(
                             clientId = cid,
                             text = sched.text,
                             route = route,
-                            encrypt = sched.encrypted,
-                            targetPhone = targetNumber,
+                            encrypt = target.encrypt,
+                            targetPhone = target.number,
                             batchId = batchId,
                             disciplines = discList,
                             institutions = instList
@@ -4903,21 +5083,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 sendSmsReal(phoneNum, msg.text)
                             }
                         }
-                        Route.TWILIO -> {
+                        Route.TWILIO, Route.VONAGE, Route.MESSAGE_BIRD -> {
                             if (phoneNum.isNullOrBlank()) {
                                 withContext(Dispatchers.Main) {
                                     addLog("Reenvio via Gateway falhou ($clientLabel): cliente sem número válido.")
                                 }
                                 false
                             } else {
-                                sendViaTwilioCloudFunction(phoneNum, msg.text)
+                                sendViaActiveGateway(phoneNum, msg.text)
                             }
-                        }
-                        Route.VONAGE, Route.MESSAGE_BIRD -> {
-                            withContext(Dispatchers.Main) {
-                                addLog("Reenvio falhou ($clientLabel): rota ${msg.route} não configurada no servidor.")
-                            }
-                            false
                         }
                     }
 
